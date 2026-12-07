@@ -1,0 +1,281 @@
+"""
+Configuration management for Bito-RomM-ES
+"""
+
+import copy
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Optional, Dict, Any
+from platformdirs import user_data_dir, user_config_dir
+
+from app_info import APP_NAME, APP_AUTHOR, LEGACY_APP_NAME, LEGACY_APP_AUTHOR
+from platforms.profiles import default_folder
+
+CONFIG_VERSION = 2
+
+DEFAULTS: Dict[str, Any] = {
+    "config_version": CONFIG_VERSION,
+    "romm": {
+        "server_url": "",
+        "api_key": ""
+    },
+    "paths": {
+        # The two folders the user chooses. ROMs go in roms/<ES-DE system>/,
+        # BIOS files in a RetroArch-style system folder.
+        "roms_folder": "",
+        "bios_folder": "",
+        "retroarch": {
+            "saves": ""
+        },
+        "dolphin": {
+            "saves": "",
+            # Dolphin's user folder; needed for the GameCube IPL, which
+            # Dolphin only loads from <user>/GC/<region>/IPL.bin
+            "user_dir": ""
+        },
+        "pcsx2": {
+            "saves": "",
+            # Optional: PCSX2's own BIOS folder, if it doesn't point at
+            # <bios>/pcsx2/bios. PS2 BIOS files are copied there too.
+            "bios": ""
+        },
+        "esde": {
+            "media": ""
+        }
+    },
+    # RomM platform slug -> ROM folder name, only where the user changed it
+    "platform_folders": {},
+    "configured": False
+}
+
+
+def migrate(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Bring a config dict from an older version up to CONFIG_VERSION."""
+    data = copy.deepcopy(data)
+    version = data.get("config_version", 1)
+
+    if version < 2:
+        paths = data.setdefault("paths", {})
+        retroarch = paths.setdefault("retroarch", {})
+        dolphin = paths.setdefault("dolphin", {})
+
+        # v1 had a BIOS folder per emulator; RetroArch's becomes the BIOS root.
+        if not paths.get("bios_folder"):
+            paths["bios_folder"] = retroarch.get("bios", "")
+        retroarch.pop("bios", None)
+
+        # v1 stored Dolphin's Sys folder as its "BIOS" folder; what's actually
+        # needed is the user folder that contains GC/ (and usually Sys/).
+        if not dolphin.get("user_dir"):
+            old_bios = dolphin.get("bios", "")
+            old_saves = dolphin.get("saves", "")
+            if old_bios and Path(old_bios).name == "Sys":
+                dolphin["user_dir"] = str(Path(old_bios).parent)
+            elif old_saves and Path(old_saves).name in ("GC", "Wii"):
+                dolphin["user_dir"] = str(Path(old_saves).parent)
+        dolphin.pop("bios", None)
+
+        # v1 filled the mapping with every RomM slug as its own folder name.
+        # Keep only entries the user actually changed.
+        overrides = {}
+        for slug, folder in data.pop("platform_mapping", {}).items():
+            folder = (folder or "").strip()
+            if folder and folder != slug and folder != default_folder(slug):
+                overrides[slug] = folder
+        data["platform_folders"] = overrides
+
+    data["config_version"] = CONFIG_VERSION
+    return data
+
+
+class AppSettings:
+    """Manages application settings and configuration"""
+
+    def __init__(self, config_dir: Optional[Path] = None, cache_dir: Optional[Path] = None,
+                 legacy_config_dir: Optional[Path] = None):
+        if config_dir is None:
+            config_dir = Path(user_config_dir(APP_NAME, APP_AUTHOR))
+            legacy_config_dir = Path(user_config_dir(LEGACY_APP_NAME, LEGACY_APP_AUTHOR))
+        self.config_dir = config_dir
+        self.config_file = self.config_dir / "config.json"
+        self.cache_dir = cache_dir or Path(user_data_dir(APP_NAME, APP_AUTHOR)) / "cache"
+
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        if legacy_config_dir is not None:
+            self._adopt_legacy_config(legacy_config_dir)
+
+        self._settings = self._load()
+
+    def _adopt_legacy_config(self, legacy_dir: Path):
+        """Copy settings saved under the app's old name. The old folder is left alone."""
+        old = legacy_dir / "config.json"
+        if self.config_file.exists() or not old.exists():
+            return
+        for f in legacy_dir.glob("config*.json"):
+            shutil.copy2(f, self.config_dir / f.name)
+        os.chmod(self.config_file, 0o600)
+
+    def _load(self) -> Dict[str, Any]:
+        """Load settings from file, upgrading older configs"""
+        if not self.config_file.exists():
+            return copy.deepcopy(DEFAULTS)
+        try:
+            with open(self.config_file, "r") as f:
+                loaded = json.load(f)
+        except (json.JSONDecodeError, IOError):
+            return copy.deepcopy(DEFAULTS)
+
+        if loaded.get("config_version", 1) < CONFIG_VERSION:
+            backup = self.config_file.with_name(
+                f"config.v{loaded.get('config_version', 1)}.json"
+            )
+            if not backup.exists():
+                shutil.copy2(self.config_file, backup)
+            settings = self._merge_dicts(DEFAULTS, migrate(loaded))
+            self._settings = settings
+            self.save()
+            return settings
+
+        return self._merge_dicts(DEFAULTS, loaded)
+
+    @staticmethod
+    def _merge_dicts(base: dict, override: dict) -> dict:
+        """Deep merge two dictionaries without modifying either"""
+        result = copy.deepcopy(base)
+        for key, value in override.items():
+            if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+                result[key] = AppSettings._merge_dicts(result[key], value)
+            else:
+                result[key] = copy.deepcopy(value)
+        return result
+
+    def save(self):
+        """Write settings atomically, readable only by the current user"""
+        tmp = self.config_file.with_suffix(".json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(self._settings, f, indent=2)
+        os.replace(tmp, self.config_file)
+        os.chmod(self.config_file, 0o600)
+
+    def is_configured(self) -> bool:
+        """Check if initial setup has been completed"""
+        return self._settings.get("configured", False)
+
+    def set_configured(self, value: bool = True):
+        """Mark setup as complete"""
+        self._settings["configured"] = value
+        self.save()
+
+    # RomM settings
+    @property
+    def server_url(self) -> str:
+        return self._settings["romm"]["server_url"]
+
+    @server_url.setter
+    def server_url(self, value: str):
+        self._settings["romm"]["server_url"] = value.rstrip("/")
+        self.save()
+
+    @property
+    def api_key(self) -> str:
+        return self._settings["romm"]["api_key"]
+
+    @api_key.setter
+    def api_key(self, value: str):
+        self._settings["romm"]["api_key"] = value
+        self.save()
+
+    # The two main folders
+    @property
+    def roms_folder(self) -> str:
+        return self._settings["paths"]["roms_folder"]
+
+    @roms_folder.setter
+    def roms_folder(self, value: str):
+        self._settings["paths"]["roms_folder"] = value
+        self.save()
+
+    @property
+    def bios_folder(self) -> str:
+        return self._settings["paths"]["bios_folder"]
+
+    @bios_folder.setter
+    def bios_folder(self, value: str):
+        self._settings["paths"]["bios_folder"] = value
+        self.save()
+
+    # Emulator-specific folders
+    @property
+    def dolphin_user_dir(self) -> str:
+        return self._settings["paths"]["dolphin"]["user_dir"]
+
+    @dolphin_user_dir.setter
+    def dolphin_user_dir(self, value: str):
+        self._settings["paths"]["dolphin"]["user_dir"] = value
+        self.save()
+
+    @property
+    def pcsx2_bios_dir(self) -> str:
+        return self._settings["paths"]["pcsx2"]["bios"]
+
+    @pcsx2_bios_dir.setter
+    def pcsx2_bios_dir(self, value: str):
+        self._settings["paths"]["pcsx2"]["bios"] = value
+        self.save()
+
+    def get_emulator_path(self, emulator: str, path_type: str) -> str:
+        """Get an emulator-specific path (e.g. saves)"""
+        return self._settings["paths"].get(emulator, {}).get(path_type, "")
+
+    def set_emulator_path(self, emulator: str, path_type: str, value: str):
+        """Set an emulator-specific path"""
+        self._settings["paths"].setdefault(emulator, {})[path_type] = value
+        self.save()
+
+    @property
+    def esde_media_path(self) -> str:
+        return self._settings["paths"]["esde"]["media"]
+
+    @esde_media_path.setter
+    def esde_media_path(self, value: str):
+        self._settings["paths"]["esde"]["media"] = value
+        self.save()
+
+    # Platform folders
+    @property
+    def platform_folders(self) -> Dict[str, str]:
+        """User overrides only: RomM slug -> folder name"""
+        return dict(self._settings.get("platform_folders", {}))
+
+    @platform_folders.setter
+    def platform_folders(self, value: Dict[str, str]):
+        self._settings["platform_folders"] = dict(value)
+        self.save()
+
+    def get_local_platform_folder(self, slug: str, fs_slug: Optional[str] = None) -> str:
+        """ROM folder name for a RomM platform: the user's override, else the ES-DE name"""
+        override = self._settings.get("platform_folders", {}).get(slug)
+        return override or default_folder(slug, fs_slug)
+
+    def get_rom_path(self, platform: str, filename: str, fs_slug: Optional[str] = None) -> Path:
+        """Get full path for a ROM file"""
+        local_folder = self.get_local_platform_folder(platform, fs_slug)
+        return Path(self.roms_folder) / local_folder / filename
+
+    def get_cover_path(self, platform: str, game_name: str, fs_slug: Optional[str] = None) -> Path:
+        """Get full path for cover art"""
+        local_folder = self.get_local_platform_folder(platform, fs_slug)
+        return Path(self.esde_media_path) / local_folder / "covers" / f"{game_name}.png"
+
+    def get_all_settings(self) -> Dict[str, Any]:
+        """Get all settings as dictionary"""
+        return copy.deepcopy(self._settings)
+
+    def update_all_settings(self, settings: Dict[str, Any]):
+        """Update all settings at once"""
+        self._settings = self._merge_dicts(DEFAULTS, settings)
+        self.save()
