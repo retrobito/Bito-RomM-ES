@@ -1,0 +1,192 @@
+"""
+Downloads panel: everything queued, running, and finished, with overall
+progress and buttons to cancel, retry, and clear.
+"""
+
+from typing import Dict
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
+    QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from ui.widgets import set_text_color
+from ui.download_manager import (
+    BIOS, CANCELLED, DONE, EXTRAS, FAILED, QUEUED, RUNNING, SKIPPED,
+    DownloadManager, Job,
+)
+
+COL_NAME, COL_PLATFORM, COL_STATUS = range(3)
+
+STAGE_TEXT = {
+    "Starting": "Starting…",
+    "Downloading": "Downloading",
+    "Finishing": "Writing to disk…",
+    "Unpacking": "Unpacking",
+    "Getting game details": "Getting game details…",
+    "Saving game details": "Saving game details…",
+    "Cancelling": "Cancelling…",
+}
+STATUS_COLORS = {
+    DONE: "#4caf50", FAILED: "#f44336", CANCELLED: "#888888",
+    SKIPPED: "#888888", RUNNING: "#2196f3",
+}
+KIND_LABEL = {EXTRAS: "Artwork & details: ", BIOS: "BIOS: "}
+
+
+def job_status_text(job: Job, manager: DownloadManager, position: int = 0) -> str:
+    if job.status == QUEUED:
+        return f"Queued (#{position or manager.queue_position(job)})"
+    if job.status == RUNNING:
+        text = STAGE_TEXT.get(job.stage, f"{job.stage}…")
+        if job.percent is not None and not text.endswith("…"):
+            text += f" {job.percent}%"
+        elif not text.endswith("…"):
+            text += "…"
+        return text
+    if job.status == DONE:
+        return job.message + (" ⚠" if job.warning else "")
+    if job.status == FAILED:
+        return f"Failed: {job.message}"
+    return job.message  # cancelled / skipped
+
+
+def format_size(size: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+class DownloadsPanel(QWidget):
+    def __init__(self, manager: DownloadManager, parent=None):
+        super().__init__(parent)
+        self.manager = manager
+        self._items: Dict[int, QTreeWidgetItem] = {}
+        self._status: Dict[int, str] = {}  # last status shown, per job id
+        self._queued = 0  # how many jobs are waiting, kept up to date in _refresh
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+
+        top = QHBoxLayout()
+        self.summary = QLabel("No downloads")
+        top.addWidget(self.summary)
+        self.overall = QProgressBar()
+        self.overall.setMaximumWidth(260)
+        self.overall.setTextVisible(False)
+        top.addWidget(self.overall, 1)
+        top.addStretch()
+        self.cancel_selected_btn = QPushButton("Cancel Selected")
+        self.cancel_selected_btn.clicked.connect(self._cancel_selected)
+        self.cancel_all_btn = QPushButton("Cancel All")
+        self.cancel_all_btn.clicked.connect(self.manager.cancel_all)
+        self.retry_btn = QPushButton("Retry Failed")
+        self.retry_btn.clicked.connect(self.manager.retry_failed)
+        self.clear_btn = QPushButton("Clear Finished")
+        self.clear_btn.clicked.connect(self.manager.clear_finished)
+        for b in (self.cancel_selected_btn, self.cancel_all_btn, self.retry_btn, self.clear_btn):
+            top.addWidget(b)
+        layout.addLayout(top)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(["Item", "Platform", "Status"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        header = self.tree.header()
+        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(COL_PLATFORM, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Stretch)
+        self.tree.itemSelectionChanged.connect(self._update_buttons)
+        layout.addWidget(self.tree)
+
+        manager.jobs_added.connect(self._on_jobs_added)
+        manager.job_changed.connect(self._on_job_changed)
+        manager.jobs_removed.connect(self._on_jobs_removed)
+        self._update_summary()
+
+    def _on_jobs_added(self, jobs: list):
+        items = []
+        for job in jobs:
+            item = QTreeWidgetItem([KIND_LABEL.get(job.kind, "") + job.title, job.platform, ""])
+            item.setData(COL_NAME, Qt.ItemDataRole.UserRole, job.id)
+            self._items[job.id] = item
+            items.append(item)
+        self.tree.addTopLevelItems(items)
+        for job in jobs:
+            # New jobs go to the end of the queue
+            self._refresh(job, self._queued + 1 if job.status == QUEUED else 0)
+        self._update_summary()
+
+    def _on_job_changed(self, job: Job):
+        status_changed = self._status.get(job.id) != job.status
+        self._refresh(job)
+        self._update_summary()
+        if status_changed and job.status in (RUNNING, CANCELLED):
+            # A job left the queue, so the ones behind it move up
+            waiting = [j for j in self.manager.jobs if j.status == QUEUED]
+            for position, other in enumerate(waiting, 1):
+                self._refresh(other, position)
+
+    def _on_jobs_removed(self, ids: list):
+        for job_id in ids:
+            item = self._items.pop(job_id, None)
+            self._status.pop(job_id, None)
+            if item is not None:
+                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
+        self._update_summary()
+
+    def _refresh(self, job: Job, position: int = 0):
+        item = self._items.get(job.id)
+        if item is None:
+            return
+        old = self._status.get(job.id)
+        if old != job.status:
+            self._queued += (job.status == QUEUED) - (old == QUEUED)
+        self._status[job.id] = job.status
+        item.setText(COL_STATUS, job_status_text(job, self.manager, position))
+        color = STATUS_COLORS.get(job.status)
+        if job.status == DONE and job.warning:
+            color = "#f90"
+        set_text_color(item, COL_STATUS, color)
+        tip = job.message
+        if job.warning:
+            tip = f"{tip}\n{job.warning}" if tip else job.warning
+        item.setToolTip(COL_STATUS, tip)
+
+    def _update_summary(self):
+        c = self.manager.counts()
+        total = len(self.manager.jobs)
+        finished = c[DONE] + c[FAILED] + c[CANCELLED] + c[SKIPPED]
+        if not total:
+            self.summary.setText("No downloads")
+        else:
+            parts = [f"{finished} of {total} finished"]
+            if c[FAILED]:
+                parts.append(f"{c[FAILED]} failed")
+            if c[SKIPPED]:
+                parts.append(f"{c[SKIPPED]} already downloaded")
+            self.summary.setText(" · ".join(parts))
+        self.overall.setRange(0, max(total, 1))
+        self.overall.setValue(finished)
+        self.overall.setVisible(bool(total))
+        self.cancel_all_btn.setEnabled(bool(c[QUEUED] or c[RUNNING]))
+        self.retry_btn.setEnabled(bool(c[FAILED] or c[CANCELLED]))
+        self.clear_btn.setEnabled(bool(finished))
+        self._update_buttons()
+
+    def _selected_jobs(self):
+        ids = {i.data(COL_NAME, Qt.ItemDataRole.UserRole) for i in self.tree.selectedItems()}
+        return [j for j in self.manager.jobs if j.id in ids]
+
+    def _update_buttons(self):
+        self.cancel_selected_btn.setEnabled(
+            any(not j.finished for j in self._selected_jobs()))
+
+    def _cancel_selected(self):
+        for job in self._selected_jobs():
+            self.manager.cancel(job)

@@ -2,8 +2,6 @@
 Game detail panel widget
 """
 
-import threading
-
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QProgressBar
@@ -11,54 +9,12 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QPixmap, QImage
 
-from api.romm_client import RomMClient, RomMError
+from api.romm_client import RomMClient
 from config.settings import AppSettings
 from utils.downloader import Downloader
 from ui import threads
-
-
-class DownloadThread(QThread):
-    """Downloads a ROM (unless it's already there), then its artwork and details"""
-    progress = pyqtSignal(int, int)
-    stage = pyqtSignal(str)  # e.g. "Downloading", "Unpacking", "Saving screenshots"
-    done = pyqtSignal(int, bool, str, str)  # rom id, success, message, warning
-
-    def __init__(self, downloader: Downloader, rom: dict, download_rom: bool = True):
-        super().__init__()
-        self.downloader = downloader
-        self.rom = rom
-        self.download_rom = download_rom
-        self.cancel_event = threading.Event()
-
-    def run(self):
-        rom_id = self.rom.get("id")
-        try:
-            entry = None
-            if self.download_rom:
-                result = self.downloader.download_rom(
-                    self.rom,
-                    progress_callback=lambda d, t: self.progress.emit(d, t),
-                    cancel=self.cancel_event,
-                    stage_callback=self.stage.emit,
-                )
-                if not result.success:
-                    self.done.emit(rom_id, False, result.error or "Download failed", "")
-                    return
-                entry = result.path
-
-            extras = self.downloader.download_extras(
-                self.rom, entry, cancel=self.cancel_event, stage_callback=self.stage.emit)
-            if extras.cancelled and not self.download_rom:
-                self.done.emit(rom_id, False, "Cancelled", "")
-                return
-            warnings = list(extras.warnings)
-            if not extras.success and not extras.cancelled:
-                warnings.insert(0, extras.error or "Artwork and details weren't saved")
-            saved = ", ".join(extras.saved) if extras.saved else "nothing new"
-            self.done.emit(rom_id, True, f"Saved {saved}", " ".join(warnings))
-
-        except Exception as e:
-            self.done.emit(rom_id, False, str(e), "")
+from ui.download_manager import CANCELLED, DONE, FAILED, RUNNING, DownloadManager
+from ui.downloads_panel import job_status_text
 
 
 class CoverThread(QThread):
@@ -80,16 +36,16 @@ class GameDetailWidget(QFrame):
     """Game detail panel"""
     
     close_requested = pyqtSignal()
-    downloaded = pyqtSignal(int)  # rom id
     
-    def __init__(self, client: RomMClient, settings: AppSettings):
+    def __init__(self, client: RomMClient, settings: AppSettings, manager: DownloadManager):
         super().__init__()
         self.client = client
         self.settings = settings
+        self.manager = manager
         self.downloader = Downloader(client, settings)
         self.current_rom = None
-        self._download_thread = None  # one download at a time, for now
-        self._download_stage = "Downloading"
+        manager.job_changed.connect(self._on_job_changed)
+        manager.jobs_added.connect(self._on_jobs_added)
         
         self.setFrameStyle(QFrame.Shape.Box)
         self.setStyleSheet("""
@@ -151,6 +107,7 @@ class GameDetailWidget(QFrame):
         
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedWidth(200)
+        self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
         actions_layout.addWidget(self.progress_bar)
         
@@ -213,41 +170,68 @@ class GameDetailWidget(QFrame):
         self.client = client
         self.downloader = Downloader(client, self.settings)
 
-    def _downloading(self) -> bool:
-        return self._download_thread is not None and self._download_thread.isRunning()
-
-    def _downloading_current(self) -> bool:
-        return (self._downloading() and self.current_rom is not None and
-                self._download_thread.rom.get("id") == self.current_rom.get("id"))
-
     def _set_status(self, text: str, color: str):
         self.status_label.setText(text)
         self.status_label.setStyleSheet(f"color: {color};")
 
+    # Stages with a measurable size show a percentage; the rest a busy bar
+    PERCENT_FORMATS = {"Downloading": "Downloading %p%", "Unpacking": "Unpacking %p%"}
+
+    def _show_progress(self, job):
+        bar_format = self.PERCENT_FORMATS.get(job.stage)
+        if bar_format and job.total:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(job.percent or 0)
+            self.progress_bar.setFormat(bar_format)
+        else:
+            self.progress_bar.setRange(0, 0)  # busy indicator
+        self.progress_bar.show()
+
     def _refresh_state(self):
-        """Update status and button for the game being shown"""
+        """Update status, progress, and button for the game being shown"""
         rom = self.current_rom
         if rom is None:
             return
-        self.progress_bar.setVisible(self._downloading_current())
-        if self._downloading_current():
-            self._set_status(
-                self.STAGE_TEXT.get(self._download_stage, (f"{self._download_stage}…",))[0],
-                "#2196f3")
-            self.download_btn.setText("Cancel Download")
+        rom_id = rom.get("id")
+        job = self.manager.active_job_for_rom(rom_id)
+
+        if job is not None and job.status == RUNNING:
+            self._set_status(job_status_text(job, self.manager), "#2196f3")
+            self._show_progress(job)
+            self.download_btn.setText("Cancel")
+            self.download_btn.setEnabled(not job.cancel_event.is_set())
+            return
+        self.progress_bar.hide()
+        if job is not None:  # waiting in the queue
+            self._set_status(job_status_text(job, self.manager), "#2196f3")
+            self.download_btn.setText("Remove from Queue")
             self.download_btn.setEnabled(True)
-        elif self.downloader.is_rom_downloaded(rom):
+            return
+
+        downloaded = self.downloader.is_rom_downloaded(rom)
+        self.download_btn.setText("Update Artwork & Details" if downloaded else "Download Game")
+        self.download_btn.setEnabled(True)
+
+        last = self.manager.last_job_for_rom(rom_id)
+        if last is not None and last.status == FAILED:
+            self._set_status(f"Error: {last.message}", "#f44336")
+        elif last is not None and last.status == DONE:
+            text = f"✓ {last.message}." + (f" {last.warning}" if last.warning else "")
+            self._set_status(text, "#f90" if last.warning else "#4caf50")
+        elif downloaded:
             self._set_status("✓ Downloaded", "#4caf50")
-            self.download_btn.setText("Update Artwork & Details")
-            self.download_btn.setEnabled(True)
-        elif self._downloading():
-            self._set_status("Not Downloaded", "#f90")
-            self.download_btn.setText("Another Download Running")
-            self.download_btn.setEnabled(False)
+        elif last is not None and last.status == CANCELLED:
+            self._set_status("Download cancelled", "#888")
         else:
             self._set_status("Not Downloaded", "#f90")
-            self.download_btn.setText("Download Game")
-            self.download_btn.setEnabled(True)
+
+    def _on_job_changed(self, job):
+        if self.current_rom and job.rom_id == self.current_rom.get("id"):
+            self._refresh_state()
+
+    def _on_jobs_added(self, jobs: list):
+        if self.current_rom and any(j.rom_id == self.current_rom.get("id") for j in jobs):
+            self._refresh_state()
 
     def _load_cover(self):
         if not self.current_rom:
@@ -273,73 +257,14 @@ class GameDetailWidget(QFrame):
             self.cover_label.setText("No Cover")
 
     def _on_download_clicked(self):
-        if self._downloading_current():
-            self.cancel_download()
-            self.download_btn.setEnabled(False)
-            self.download_btn.setText("Cancelling…")
+        rom = self.current_rom
+        if rom is None:
             return
-        if not self.current_rom or self._downloading():
-            return
-
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setFormat("Downloading %p%")
-        self.progress_bar.setTextVisible(True)
-        already_there = self.downloader.is_rom_downloaded(self.current_rom)
-        thread = DownloadThread(self.downloader, self.current_rom,
-                                download_rom=not already_there)
-        thread.progress.connect(self._on_download_progress)
-        thread.stage.connect(self._on_download_stage)
-        thread.done.connect(self._on_download_finished)
-        self._download_thread = thread
-        self._download_stage = "Downloading"
-        threads.start(thread)
+        job = self.manager.active_job_for_rom(rom.get("id"))
+        if job is not None:
+            self.manager.cancel(job)
+        elif self.downloader.is_rom_downloaded(rom):
+            self.manager.enqueue_roms([rom], artwork_only=True)
+        else:
+            self.manager.enqueue_roms([rom])
         self._refresh_state()
-
-    def cancel_download(self):
-        if self._downloading():
-            self._download_thread.cancel_event.set()
-
-    # Stages with a measurable size show a percentage; the rest show a busy bar
-    STAGE_TEXT = {
-        "Downloading": ("Downloading…", "Downloading %p%"),
-        "Unpacking": ("Unpacking…", "Unpacking %p%"),
-        "Finishing": ("Writing to disk…", None),
-        "Saving cover art": ("Saving cover art…", None),
-    }
-
-    def _on_download_stage(self, stage: str):
-        self._download_stage = stage
-        if not self._downloading_current():
-            return
-        status, bar_format = self.STAGE_TEXT.get(stage, (f"{stage}…", None))
-        self._set_status(status, "#2196f3")
-        if bar_format:
-            self.progress_bar.setRange(0, 100)
-            self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(bar_format)
-        else:
-            self.progress_bar.setRange(0, 0)  # busy indicator
-
-    def _on_download_progress(self, downloaded: int, total: int):
-        if not self._downloading_current():
-            return
-        if total > 0:
-            self.progress_bar.setRange(0, 100)
-            self.progress_bar.setValue(int(downloaded * 100 / total))
-        else:
-            self.progress_bar.setRange(0, 0)  # size unknown: busy indicator
-
-    def _on_download_finished(self, rom_id: int, success: bool, message: str, warning: str):
-        self._download_thread = None
-        if success:
-            self.downloaded.emit(rom_id)
-        self._refresh_state()
-        if not self.current_rom or self.current_rom.get("id") != rom_id:
-            return
-        if not success:
-            self._set_status(f"Error: {message}", "#f44336")
-        elif warning:
-            self._set_status(f"✓ Downloaded. {message}. {warning}", "#f90")
-        else:
-            self._set_status(f"✓ Downloaded. {message}.", "#4caf50")

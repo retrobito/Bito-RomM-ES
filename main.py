@@ -14,7 +14,6 @@ from pathlib import Path
 from app_info import APP_NAME, APP_AUTHOR, APP_DOMAIN
 from config.settings import AppSettings
 from ui.main_window import MainWindow
-from ui.setup_wizard import SetupWizard
 
 
 def app_icon_path() -> Path:
@@ -46,13 +45,7 @@ def main():
     # Load settings
     settings = AppSettings()
     
-    # Check if first run
-    if not settings.is_configured():
-        wizard = SetupWizard(settings)
-        if wizard.exec() != 1:  # User cancelled
-            sys.exit(0)
-    
-    # Show main window
+    # Show main window (it shows first-run setup itself when needed)
     window = MainWindow(settings)
     window.show()
     

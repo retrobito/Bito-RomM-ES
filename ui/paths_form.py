@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, QGridLayout,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLineEdit, QPushButton, QLabel, QFileDialog, QCheckBox
 )
 
 from config.settings import AppSettings
 from detection.emulator_paths import EmulatorDetector
 from utils.esde import MEDIA_TYPES
+from ui.widgets import section as _section, wide_line_edit, align_labels
 
 
 def _hint(text: str) -> QLabel:
@@ -20,6 +21,13 @@ def _hint(text: str) -> QLabel:
     label.setWordWrap(True)
     label.setStyleSheet("color: gray; font-size: 11px;")
     return label
+
+
+def _same_folder(a: str, b: str) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return a == b
 
 
 class PathsForm(QWidget):
@@ -39,27 +47,29 @@ class PathsForm(QWidget):
         self.status_label.setStyleSheet("color: gray;")
         layout.addWidget(self.status_label)
 
-        main = QGroupBox("Your folders")
-        form = QFormLayout(main)
-        form.addRow("ROMs:", self._path_row("roms", "Choose your ROMs folder"))
+        forms = []
+
+        def section(*args):
+            forms.append(_section(*args))
+            return forms[-1]
+
+        form = section(layout, "Library", "Where downloaded games and BIOS files go.")
+        form.addRow("ROMs folder:", self._path_row("roms", "Choose your ROMs folder"))
         form.addRow("", _hint(
             "Games go in a subfolder per system, named the way ES-DE expects "
             "(e.g. roms/gc, roms/ps2)."))
-        form.addRow("BIOS:", self._path_row("bios", "Choose your BIOS folder"))
+        form.addRow("BIOS folder:", self._path_row("bios", "Choose your BIOS folder"))
         form.addRow("", _hint(
-            "Laid out like RetroArch's System folder, so you can point RetroArch's "
-            "System/BIOS directory here. PS2 BIOS files go in bios/pcsx2/bios."))
-        layout.addWidget(main)
+            "Laid out like RetroArch's System folder. Point RetroArch's System "
+            "directory, and PCSX2's and ARMSX2's BIOS folder, here."))
 
-        esde = QGroupBox("ES-DE")
-        form = QFormLayout(esde)
+        form = section(layout, "ES-DE", "Artwork and game details for ES-DE.")
         form.addRow("Media folder:", self._path_row("esde_media", "Choose ES-DE's media folder"))
         form.addRow("Gamelists folder:", self._path_row(
             "esde_gamelists", "Choose ES-DE's gamelists folder"))
         form.addRow("", _hint(
             "Game titles, descriptions, release dates, etc. from RomM are saved here. "
             "Usually ~/ES-DE/gamelists."))
-
         media_box = QWidget()
         grid = QGridLayout(media_box)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -70,29 +80,37 @@ class PathsForm(QWidget):
             grid.addWidget(check, i // 3, i % 3)
         form.addRow("Download:", media_box)
         form.addRow("", _hint("Artwork RomM has for each game. Videos and manuals can be large."))
-        layout.addWidget(esde)
 
-        emus = QGroupBox("Emulators")
-        form = QFormLayout(emus)
-        form.addRow("Dolphin user folder:", self._path_row(
-            "dolphin_user", "Choose Dolphin's user folder"))
+        form = section(layout, "RetroArch")
+        form.addRow("Saves folder:", self._path_row("ra_saves", "Choose RetroArch's saves folder"))
+
+        form = section(layout, "Dolphin")
+        form.addRow("User folder:", self._path_row("dolphin_user", "Choose Dolphin's user folder"))
         form.addRow("", _hint(
-            "Needed only for GameCube BIOS: Dolphin loads it from "
+            "Needed for the GameCube BIOS: Dolphin loads it from "
             "<user folder>/GC/<region>/IPL.bin. Usually "
             "~/Library/Application Support/Dolphin."))
-        form.addRow("PCSX2 BIOS folder:", self._path_row(
-            "pcsx2_bios", "Choose PCSX2's BIOS folder"))
-        form.addRow("", _hint(
-            "Optional. Leave empty if PCSX2 uses bios/pcsx2/bios; otherwise PS2 "
-            "BIOS files are copied here too."))
-        layout.addWidget(emus)
+        form.addRow("Saves folder:", self._path_row("dolphin_saves", "Choose Dolphin's saves folder"))
 
-        saves = QGroupBox("Save folders")
-        form = QFormLayout(saves)
-        form.addRow("RetroArch saves:", self._path_row("ra_saves", "Choose RetroArch's saves folder"))
-        form.addRow("Dolphin saves:", self._path_row("dolphin_saves", "Choose Dolphin's saves folder"))
-        form.addRow("PCSX2 memory cards:", self._path_row("pcsx2_saves", "Choose PCSX2's memory card folder"))
-        layout.addWidget(saves)
+        form = section(layout, "PCSX2")
+        form.addRow("Extra BIOS folder:", self._path_row(
+            "pcsx2_bios", "Choose a folder for PCSX2's BIOS files"))
+        form.addRow("", _hint(
+            "Usually empty: PS2 BIOS files go in your BIOS folder, so point PCSX2 there. "
+            "Fill this in only if PCSX2 must use another folder; the files are copied there too."))
+        form.addRow("Memory cards:", self._path_row(
+            "pcsx2_saves", "Choose PCSX2's memory card folder"))
+
+        form = section(layout, "ARMSX2")
+        form.addRow("Extra BIOS folder:", self._path_row(
+            "armsx2_bios", "Choose a folder for ARMSX2's BIOS files"))
+        form.addRow("", _hint(
+            "Usually empty: PS2 BIOS files go in your BIOS folder, so point ARMSX2 there. "
+            "Fill this in only if ARMSX2 must use another folder; the files are copied there too."))
+        form.addRow("Memory cards:", self._path_row(
+            "armsx2_saves", "Choose ARMSX2's memory card folder"))
+        layout.addSpacing(8)
+        align_labels(forms)
 
         detect_btn = QPushButton("Detect Folders")
         detect_btn.setToolTip("Fill empty fields from installed emulators and ES-DE")
@@ -105,10 +123,10 @@ class PathsForm(QWidget):
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)
-        edit = QLineEdit()
+        edit = wide_line_edit(QLineEdit())
         browse = QPushButton("Browse…")
         browse.clicked.connect(lambda: self._browse(edit, title))
-        h.addWidget(edit)
+        h.addWidget(edit, 1)
         h.addWidget(browse)
         self._fields[key] = edit
         return row
@@ -156,11 +174,24 @@ class PathsForm(QWidget):
         if pcsx2["detected"]:
             found.append("PCSX2")
             self._fill_if_empty("pcsx2_saves", pcsx2.get("saves", ""))
-            self._fill_if_empty("pcsx2_bios", pcsx2.get("bios", ""))
         else:
             missing.append("PCSX2")
 
+        armsx2 = detected["armsx2"]
+        if armsx2["detected"]:
+            found.append("ARMSX2")
+            self._fill_if_empty("armsx2_saves", armsx2.get("saves", ""))
+        else:
+            missing.append("ARMSX2")
+
         warnings = []
+        bios = self.value("bios")
+        for name, info in (("PCSX2", pcsx2), ("ARMSX2", armsx2)):
+            theirs = info.get("bios", "") if info["detected"] else ""
+            if bios and theirs and not _same_folder(theirs, bios):
+                warnings.append(
+                    f"{name} looks for BIOS files in {theirs}. Change its BIOS folder to "
+                    f"{bios} in {name}'s settings so it finds the PS2 BIOS.")
         esde = detected["esde"]
         if esde["detected"]:
             found.append("ES-DE")
@@ -209,6 +240,8 @@ class PathsForm(QWidget):
         self.set_value("ra_saves", settings.get_emulator_path("retroarch", "saves"))
         self.set_value("dolphin_saves", settings.get_emulator_path("dolphin", "saves"))
         self.set_value("pcsx2_saves", settings.get_emulator_path("pcsx2", "saves"))
+        self.set_value("armsx2_bios", settings.armsx2_bios_dir)
+        self.set_value("armsx2_saves", settings.get_emulator_path("armsx2", "saves"))
 
     def apply(self, settings: AppSettings):
         settings.roms_folder = self.value("roms")
@@ -221,3 +254,5 @@ class PathsForm(QWidget):
         settings.set_emulator_path("retroarch", "saves", self.value("ra_saves"))
         settings.set_emulator_path("dolphin", "saves", self.value("dolphin_saves"))
         settings.set_emulator_path("pcsx2", "saves", self.value("pcsx2_saves"))
+        settings.armsx2_bios_dir = self.value("armsx2_bios")
+        settings.set_emulator_path("armsx2", "saves", self.value("armsx2_saves"))

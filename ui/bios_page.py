@@ -1,0 +1,311 @@
+"""
+BIOS page: every BIOS/firmware file on the RomM server, grouped by
+platform, showing whether it's installed and where it goes.
+
+Shown inside the main window (no popups). Select files the usual way
+(click, Cmd-click, Shift-click); selecting a platform row selects all of
+its files.
+"""
+
+from typing import Dict, List, Optional
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtWidgets import (
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from api.romm_client import RomMClient, RomMError
+from config.settings import AppSettings
+from utils.downloader import Downloader, FolderUnavailable, require_folder
+from ui import threads
+from ui.download_manager import BIOS, FAILED, DownloadManager, Job
+from ui.downloads_panel import format_size, job_status_text
+from ui.widgets import NoticeBar, set_text_color
+
+COL_NAME, COL_SIZE, COL_STATUS, COL_DEST = range(4)
+ROLE_DATA = Qt.ItemDataRole.UserRole
+
+STATUS_TEXT = {
+    "installed": ("✓ Installed", "#4caf50"),
+    "partial": ("Partly installed", "#f0a020"),
+    "missing": ("Not installed", None),
+    "unavailable": ("Can't place", "#f44336"),
+}
+
+
+class FetchFirmwareThread(QThread):
+    loaded = pyqtSignal(list, list)  # firmware, platforms
+    failed = pyqtSignal(str)
+
+    def __init__(self, client: RomMClient):
+        super().__init__()
+        self.client = client
+
+    def run(self):
+        try:
+            self.loaded.emit(self.client.get_firmware(), self.client.get_platforms())
+        except RomMError as e:
+            self.failed.emit(str(e))
+
+
+class BiosPage(QWidget):
+    def __init__(self, client: RomMClient, settings: AppSettings,
+                 manager: DownloadManager, parent=None):
+        super().__init__(parent)
+        self.client = client
+        self.settings = settings
+        self.manager = manager
+        self.downloader = Downloader(client, settings)
+        self._platforms: Dict[int, dict] = {}
+        self._file_items: Dict[int, QTreeWidgetItem] = {}  # firmware id -> item
+        self._loaded = False
+        self._generation = 0
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+
+        header = QHBoxLayout()
+        title = QLabel("BIOS Files")
+        title.setStyleSheet("font-size: 18px; font-weight: bold;")
+        header.addWidget(title)
+        header.addStretch()
+        self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.clicked.connect(self.reload)
+        header.addWidget(self.refresh_btn)
+        layout.addLayout(header)
+
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        layout.addWidget(self.info)
+
+        self.notice = NoticeBar()
+        layout.addWidget(self.notice)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["File", "Size", "Status", "Goes to"])
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tree.setUniformRowHeights(True)
+        header_view = self.tree.header()
+        header_view.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(COL_SIZE, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(COL_DEST, QHeaderView.ResizeMode.Stretch)
+        self.tree.itemSelectionChanged.connect(self._update_buttons)
+        layout.addWidget(self.tree)
+
+        row = QHBoxLayout()
+        self.status_label = QLabel("")
+        row.addWidget(self.status_label, 1)
+        self.select_missing_btn = QPushButton("Select Missing")
+        self.select_missing_btn.clicked.connect(self._select_missing)
+        self.select_none_btn = QPushButton("Select None")
+        self.select_none_btn.clicked.connect(self.tree.clearSelection)
+        self.download_btn = QPushButton("Download Selected")
+        self.download_btn.setDefault(True)
+        self.download_btn.clicked.connect(self._download_selected)
+        for b in (self.select_missing_btn, self.select_none_btn, self.download_btn):
+            row.addWidget(b)
+        layout.addLayout(row)
+
+        manager.job_changed.connect(self._on_job_changed)
+        manager.jobs_added.connect(lambda jobs: [self._on_job_changed(j) for j in jobs])
+        manager.bios_finished.connect(self._refresh_statuses)
+
+        self._update_info()
+        self._update_buttons()
+
+    # Loading
+
+    def set_client(self, client: RomMClient):
+        """Use a new RomM connection (after Settings); reloads next time it's shown"""
+        self.client = client
+        self.downloader = Downloader(client, self.settings)
+        self._loaded = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_info()
+        if not self._loaded:
+            self.reload()
+        else:
+            self._refresh_statuses()  # folders may have changed in Settings
+
+    def reload(self):
+        self._loaded = True
+        self._generation += 1
+        generation = self._generation
+        self.status_label.setText("Loading BIOS files from RomM…")
+        self.refresh_btn.setEnabled(False)
+        thread = FetchFirmwareThread(self.client)
+        thread.loaded.connect(
+            lambda f, p: generation == self._generation and self._on_loaded(f, p))
+        thread.failed.connect(
+            lambda e: generation == self._generation and self._on_failed(e))
+        threads.start(thread)
+
+    def _on_failed(self, error: str):
+        self.refresh_btn.setEnabled(True)
+        self.status_label.setText("")
+        self.notice.show_notice(f"Couldn't load BIOS files from RomM: {error}", "error",
+                                actions=[("Try Again", self.reload)])
+
+    def _update_info(self):
+        folder = self.settings.bios_folder
+        self.info.setText(
+            f"<b>BIOS folder:</b> {folder or 'not set'}<br>"
+            "Each file goes in the subfolder its emulator expects. PS2 files are also "
+            "copied to PCSX2's and ARMSX2's BIOS folders, and GameCube files to Dolphin, "
+            "when those folders are set in Settings.")
+        try:
+            require_folder(folder, "BIOS folder")
+            if self.notice.isVisible() and "BIOS folder" in self.notice.label.text():
+                self.notice.hide()
+        except FolderUnavailable as e:
+            self.notice.show_notice(str(e), "warning", dismiss=None)
+
+    @staticmethod
+    def _platform_name(platform: dict) -> str:
+        return (platform.get("display_name") or platform.get("custom_name") or
+                platform.get("name") or platform.get("slug") or "Unknown")
+
+    def _on_loaded(self, firmware: list, platforms: list):
+        self.refresh_btn.setEnabled(True)
+        self._platforms = {p.get("id"): p for p in platforms}
+        groups: Dict[int, List[dict]] = {}
+        for f in firmware:
+            groups.setdefault(f.get("platform_id"), []).append(f)
+
+        self.tree.clear()
+        self._file_items.clear()
+        ordered = sorted(groups.items(),
+                         key=lambda kv: self._platform_name(self._platforms.get(kv[0], {})).lower())
+        for platform_id, files in ordered:
+            parent = QTreeWidgetItem([self._platform_name(self._platforms.get(platform_id, {})),
+                                      "", "", ""])
+            font = parent.font(COL_NAME)
+            font.setBold(True)
+            parent.setFont(COL_NAME, font)
+            self.tree.addTopLevelItem(parent)
+            for f in sorted(files, key=lambda f: (f.get("file_name") or "").lower()):
+                item = QTreeWidgetItem([f.get("file_name") or "?",
+                                        format_size(int(f.get("file_size_bytes") or 0)), "", ""])
+                item.setData(COL_NAME, ROLE_DATA, f)
+                parent.addChild(item)
+                self._file_items[f.get("id")] = item
+        self.tree.expandAll()
+        self._refresh_statuses()
+
+    def _slug_and_platform(self, firmware: dict):
+        platform = self._platforms.get(firmware.get("platform_id"), {})
+        return platform.get("slug") or "", self._platform_name(platform)
+
+    # Status
+
+    def _refresh_statuses(self):
+        installed = 0
+        for item in self._file_items.values():
+            firmware = item.data(COL_NAME, ROLE_DATA)
+            slug, _ = self._slug_and_platform(firmware)
+            status = self.downloader.bios_status(firmware, slug)
+            item.setData(COL_STATUS, ROLE_DATA, status)
+            installed += status == "installed"
+
+            plan = self.downloader.bios_plan(firmware, slug)
+            warnings = plan.warnings + [
+                f"{d.label}: its folder ({d.root}) isn't available, so it won't be copied there."
+                for d in plan.destinations if not d.root.is_dir()]
+            item.setText(COL_DEST, (", ".join(d.label for d in plan.destinations) or "—") +
+                         (" ⚠" if warnings else ""))
+            item.setToolTip(COL_DEST, "\n".join([str(d.path) for d in plan.destinations] +
+                                                warnings))
+
+            job = self._job_for(firmware)
+            if job is not None and not job.finished:
+                self._show_job(item, job)
+            elif job is not None and job.status == FAILED:
+                item.setText(COL_STATUS, f"Failed: {job.message}")
+                set_text_color(item, COL_STATUS, "#f44336")
+                item.setToolTip(COL_STATUS, job.message)
+            else:
+                text, color = STATUS_TEXT[status]
+                item.setText(COL_STATUS, text)
+                set_text_color(item, COL_STATUS, color)
+                item.setToolTip(COL_STATUS, job.warning if job is not None else "")
+
+        # Platform rows summarise their files
+        for i in range(self.tree.topLevelItemCount()):
+            parent = self.tree.topLevelItem(i)
+            statuses = [parent.child(j).data(COL_STATUS, ROLE_DATA)
+                        for j in range(parent.childCount())]
+            done = statuses.count("installed")
+            parent.setText(COL_STATUS, f"{done} of {len(statuses)} installed")
+            set_text_color(parent, COL_STATUS, "#4caf50" if done == len(statuses) else None)
+
+        if self._file_items:
+            self.status_label.setText(
+                f"{len(self._file_items)} BIOS files on RomM · {installed} installed")
+        self._update_buttons()
+
+    def _job_for(self, firmware: dict) -> Optional[Job]:
+        for job in reversed(self.manager.jobs):
+            if job.kind == BIOS and job.item.get("id") == firmware.get("id"):
+                return job
+        return None
+
+    def _show_job(self, item: QTreeWidgetItem, job: Job):
+        item.setText(COL_STATUS, job_status_text(job, self.manager))
+        set_text_color(item, COL_STATUS, "#2196f3")
+
+    def _on_job_changed(self, job: Job):
+        if job.kind != BIOS:
+            return
+        item = self._file_items.get(job.item.get("id"))
+        if item is not None and not job.finished:
+            self._show_job(item, job)
+
+    # Selecting and downloading
+
+    def _selected_files(self) -> List[dict]:
+        """Selected files, plus every file of each selected platform row"""
+        chosen: Dict[int, dict] = {}
+        for item in self.tree.selectedItems():
+            items = ([item.child(i) for i in range(item.childCount())]
+                     if item.parent() is None else [item])
+            for file_item in items:
+                firmware = file_item.data(COL_NAME, ROLE_DATA)
+                chosen[firmware.get("id")] = firmware
+        return list(chosen.values())
+
+    def _select_missing(self):
+        self.tree.clearSelection()
+        for item in self._file_items.values():
+            if item.data(COL_STATUS, ROLE_DATA) in ("missing", "partial"):
+                item.setSelected(True)
+
+    def _update_buttons(self):
+        count = len(self._selected_files())
+        self.download_btn.setText(f"Download Selected ({count})" if count else "Download Selected")
+        self.download_btn.setEnabled(bool(count))
+        has_files = bool(self._file_items)
+        self.select_missing_btn.setEnabled(has_files)
+        self.select_none_btn.setEnabled(bool(self.tree.selectedItems()))
+
+    def _download_selected(self):
+        try:
+            require_folder(self.settings.bios_folder, "BIOS folder")
+        except FolderUnavailable as e:
+            self.notice.show_notice(str(e), "error")
+            return
+        items = []
+        for firmware in self._selected_files():
+            slug, platform_name = self._slug_and_platform(firmware)
+            items.append((firmware, slug, platform_name))
+        added = self.manager.enqueue_bios(items)
+        self.tree.clearSelection()
+        if added:
+            self.notice.show_notice(
+                f"Downloading {added} BIOS file{'s' if added != 1 else ''}. "
+                "Progress is shown here and in Downloads.", "info")

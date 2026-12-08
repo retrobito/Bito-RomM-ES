@@ -311,6 +311,25 @@ class DownloaderTests(TempDirTest):
         self.assertIn("isn't available", cover.error)
         self.assertFalse((self.tmp / "Drive").exists())
 
+    def test_bios_copy_skipped_when_emulator_folder_missing(self):
+        class BiosClient(FakeClient):
+            def download_firmware(self, firmware, destination, progress=None, cancel=None):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(b"bios")
+                return destination
+
+        self.settings.bios_folder = str(self.tmp / "bios")
+        (self.tmp / "bios").mkdir()
+        self.settings.pcsx2_bios_dir = str(self.tmp / "OldDrive" / "bios")
+        d = Downloader(BiosClient(b""), self.settings)
+        result = d.download_bios({"id": 1, "file_name": "ps2.bin", "file_size_bytes": 4}, "ps2")
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(result.extra_paths, [])
+        self.assertTrue(any("PCSX2" in w for w in result.warnings))
+        self.assertFalse((self.tmp / "OldDrive").exists())
+        self.assertEqual(d.bios_status({"id": 1, "file_name": "ps2.bin", "file_size_bytes": 4},
+                                       "ps2"), "partial")
+
     def test_unsafe_name_stays_inside(self):
         rom = {"id": 3, "fs_name": "../../evil.sfc", "platform_slug": "snes"}
         result = Downloader(FakeClient(b"x"), self.settings).download_rom(rom)
