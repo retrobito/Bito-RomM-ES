@@ -101,6 +101,8 @@ class AppSettings:
         self.config_dir = config_dir
         self.config_file = self.config_dir / "config.json"
         self.cache_dir = cache_dir or Path(user_data_dir(APP_NAME, APP_AUTHOR)) / "cache"
+        # Local state that isn't a setting (e.g. which ROMs were downloaded where)
+        self.data_dir = self.cache_dir.parent
 
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -266,10 +268,10 @@ class AppSettings:
         local_folder = self.get_local_platform_folder(platform, fs_slug)
         return Path(self.roms_folder) / local_folder / filename
 
-    def get_cover_path(self, platform: str, game_name: str, fs_slug: Optional[str] = None) -> Path:
-        """Get full path for cover art"""
+    def get_media_dir(self, platform: str, kind: str, fs_slug: Optional[str] = None) -> Path:
+        """ES-DE media folder for a platform, e.g. <media>/snes/covers"""
         local_folder = self.get_local_platform_folder(platform, fs_slug)
-        return Path(self.esde_media_path) / local_folder / "covers" / f"{game_name}.png"
+        return Path(self.esde_media_path) / local_folder / kind
 
     def get_all_settings(self) -> Dict[str, Any]:
         """Get all settings as dictionary"""

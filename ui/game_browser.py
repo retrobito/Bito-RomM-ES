@@ -13,11 +13,12 @@ from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
 from utils.downloader import Downloader
 from ui.game_detail import GameDetailWidget
+from ui import threads
 
 
 class FetchRomsThread(QThread):
     """Thread for fetching ROMs"""
-    finished = pyqtSignal(list)
+    loaded = pyqtSignal(list)
     error = pyqtSignal(str)
     
     def __init__(self, client: RomMClient, platform_id=None, 
@@ -37,15 +38,15 @@ class FetchRomsThread(QThread):
             elif self.platform_id:
                 roms = self.client.get_roms(platform_id=self.platform_id)
             else:
-                roms = self.client.get_roms(limit=200)
-            self.finished.emit(roms)
+                roms = self.client.get_roms()
+            self.loaded.emit(roms)
         except RomMError as e:
             self.error.emit(str(e))
 
 
 class CoverLoaderThread(QThread):
     """Thread for loading a single cover"""
-    finished = pyqtSignal(int, bytes)  # rom_id, data
+    loaded = pyqtSignal(int, bytes)  # rom_id, data
     
     def __init__(self, client: RomMClient, rom: dict):
         super().__init__()
@@ -56,8 +57,8 @@ class CoverLoaderThread(QThread):
         try:
             data = self.client.get_rom_cover(self.rom)
             if data:
-                self.finished.emit(self.rom.get("id"), data)
-        except:
+                self.loaded.emit(self.rom.get("id"), data)
+        except Exception:
             pass
 
 
@@ -274,6 +275,7 @@ class GameBrowser(QWidget):
         self.current_roms = []
         self.cards = {}  # rom_id -> GameCard
         self.active_loaders = []  # Active cover loader threads
+        self._fetch_generation = 0  # ignore results from superseded fetches
         self.max_concurrent_loads = 6
         
         self._setup_ui()
@@ -287,8 +289,7 @@ class GameBrowser(QWidget):
         """Use a new RomM connection (after settings change)"""
         self.client = client
         self.downloader = Downloader(client, self.settings)
-        self.detail_widget.client = client
-        self.detail_widget.downloader = Downloader(client, self.settings)
+        self.detail_widget.set_client(client)
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -324,6 +325,7 @@ class GameBrowser(QWidget):
         self.detail_widget = GameDetailWidget(self.client, self.settings)
         self.detail_widget.hide()
         self.detail_widget.close_requested.connect(self._hide_detail)
+        self.detail_widget.downloaded.connect(self.mark_downloaded)
         layout.addWidget(self.detail_widget)
     
     def _on_scroll(self):
@@ -364,8 +366,8 @@ class GameBrowser(QWidget):
         for card in cards_needing_covers[:available_slots]:
             card.cover_loading = True
             loader = CoverLoaderThread(self.client, card.rom)
-            loader.finished.connect(self._on_cover_loaded)
-            loader.start()
+            loader.loaded.connect(self._on_cover_loaded)
+            threads.start(loader)
             self.active_loaders.append(loader)
     
     def _on_cover_loaded(self, rom_id: int, data: bytes):
@@ -382,11 +384,8 @@ class GameBrowser(QWidget):
         # Stop scroll timer
         self.scroll_timer.stop()
         
-        # Wait for active loaders to finish
-        for loader in self.active_loaders:
-            if loader.isRunning():
-                loader.quit()
-                loader.wait(100)
+        # Loaders still running finish in the background; their covers are
+        # ignored if the card is gone.
         self.active_loaders.clear()
         
         self.cards.clear()
@@ -430,13 +429,10 @@ class GameBrowser(QWidget):
         self.count_label.setText("Loading...")
         self._hide_detail()
         
-        self.fetch_thread = FetchRomsThread(
+        self._fetch(FetchRomsThread(
             self.client, 
             platform_id=platform.get("id")
-        )
-        self.fetch_thread.finished.connect(self._populate_grid)
-        self.fetch_thread.error.connect(self._on_error)
-        self.fetch_thread.start()
+        ))
     
     def load_collection(self, collection: dict):
         """Load games for a collection"""
@@ -444,13 +440,10 @@ class GameBrowser(QWidget):
         self.count_label.setText("Loading...")
         self._hide_detail()
         
-        self.fetch_thread = FetchRomsThread(
+        self._fetch(FetchRomsThread(
             self.client,
             collection_id=collection.get("id")
-        )
-        self.fetch_thread.finished.connect(self._populate_grid)
-        self.fetch_thread.error.connect(self._on_error)
-        self.fetch_thread.start()
+        ))
     
     def load_all_games(self):
         """Load all games"""
@@ -458,10 +451,7 @@ class GameBrowser(QWidget):
         self.count_label.setText("Loading...")
         self._hide_detail()
         
-        self.fetch_thread = FetchRomsThread(self.client)
-        self.fetch_thread.finished.connect(self._populate_grid)
-        self.fetch_thread.error.connect(self._on_error)
-        self.fetch_thread.start()
+        self._fetch(FetchRomsThread(self.client))
     
     def search_games(self, query: str):
         """Search for games"""
@@ -469,19 +459,23 @@ class GameBrowser(QWidget):
         self.count_label.setText("Searching...")
         self._hide_detail()
         
-        self.fetch_thread = FetchRomsThread(self.client, search=query)
-        self.fetch_thread.finished.connect(self._populate_grid)
-        self.fetch_thread.error.connect(self._on_error)
-        self.fetch_thread.start()
+        self._fetch(FetchRomsThread(self.client, search=query))
     
+    def _fetch(self, thread: FetchRomsThread):
+        """Run a ROM fetch; results of any earlier fetch still running are ignored"""
+        self._fetch_generation += 1
+        generation = self._fetch_generation
+        thread.loaded.connect(
+            lambda roms: generation == self._fetch_generation and self._populate_grid(roms))
+        thread.error.connect(
+            lambda error: generation == self._fetch_generation and self._on_error(error))
+        threads.start(thread)
+
     def _on_error(self, error: str):
         self.count_label.setText(f"Error: {error}")
     
     def cleanup(self):
         """Clean up resources"""
         self.scroll_timer.stop()
-        for loader in self.active_loaders:
-            if loader.isRunning():
-                loader.quit()
-                loader.wait(100)
+        self.detail_widget.cancel_download()
         self.active_loaders.clear()

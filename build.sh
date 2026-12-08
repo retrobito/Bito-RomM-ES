@@ -1,34 +1,50 @@
 #!/bin/bash
+# Build script for Bito-RomM-ES (macOS .app)
+set -euo pipefail
+cd "$(dirname "$0")"
 
-# Build script for Bito-RomM-ES
+APP_NAME="Bito-RomM-ES"
+BUNDLE_ID="io.github.retrobito.bito-romm-es"
 
-echo "🔨 Building Bito-RomM-ES..."
+echo "🔨 Building $APP_NAME..."
 
-# Check if Python is installed
 if ! command -v python3 &> /dev/null; then
     echo "❌ Python 3 is required but not installed."
     exit 1
 fi
 
-# Create virtual environment
-echo "📦 Creating virtual environment..."
-python3 -m venv venv
-source venv/bin/activate
+# Reuse the virtual environment if it works. Its python is called directly
+# (not activate/pip), since those scripts break if the project folder moves.
+if [ -d venv ] && ! venv/bin/python -m pip --version &> /dev/null; then
+    echo "♻️  The virtual environment is broken (was the folder moved?). Recreating it..."
+    rm -rf venv
+fi
+if [ ! -d venv ]; then
+    echo "📦 Creating virtual environment..."
+    python3 -m venv venv
+fi
+PY="$PWD/venv/bin/python"
 
-# Install dependencies
 echo "📥 Installing dependencies..."
-pip install -r requirements.txt
-pip install pyinstaller
+"$PY" -m pip install -q --upgrade pip
+"$PY" -m pip install -q -r requirements.txt
+"$PY" -m pip install -q pyinstaller
 
-# Build the app
-echo "🏗️ Building macOS app..."
-pyinstaller --name "Bito-RomM-ES" \
+ICON_ARGS=()
+if [ -f resources/icon.icns ]; then
+    ICON_ARGS=(--icon resources/icon.icns)
+else
+    echo "ℹ️  No resources/icon.icns, building with the default icon."
+fi
+
+echo "🏗️  Building macOS app..."
+"$PY" -m PyInstaller --noconfirm --clean \
+    --name "$APP_NAME" \
     --windowed \
     --onedir \
-    --icon resources/icon.icns \
-    --add-data "resources:resources" \
-    --osx-bundle-identifier "io.github.retrobito.bito-romm-es" \
+    --osx-bundle-identifier "$BUNDLE_ID" \
+    ${ICON_ARGS[@]+"${ICON_ARGS[@]}"} \
     main.py
 
 echo "✅ Build complete!"
-echo "📍 App location: dist/Bito-RomM-ES.app"
+echo "📍 App location: dist/$APP_NAME.app"

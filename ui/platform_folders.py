@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 from api.romm_client import RomMClient
 from platforms.profiles import default_folder, esde_system_name
+from ui import threads
 
 COL_NAME, COL_SLUG, COL_FOLDER, COL_ESDE = range(4)
 
@@ -93,7 +94,7 @@ class PlatformFoldersTable(QWidget):
         self._thread = FetchPlatformsThread(url, api_key)
         self._thread.loaded.connect(lambda p: self._on_loaded(p, current))
         self._thread.failed.connect(lambda e: self._on_failed(e, current))
-        self._thread.start()
+        threads.start(self._thread)
 
     def _on_loaded(self, platforms: list, overrides: Dict[str, str]):
         self.refresh_btn.setEnabled(True)

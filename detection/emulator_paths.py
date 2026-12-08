@@ -2,21 +2,34 @@
 Auto-detection of emulator configuration paths
 """
 
+import configparser
 import os
 import re
-import configparser
-from pathlib import Path
-from typing import Optional, Dict
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+
+def read_esde_settings(path: Path) -> Dict[str, str]:
+    """
+    Settings from ES-DE's es_settings.xml as name -> value.
+
+    The file is a list of <string>/<bool>/<int> elements with no root
+    element, so it has to be wrapped before an XML parser will accept it.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"<\?xml[^>]*\?>", "", text, count=1)
+    root = ET.fromstring(f"<settings>{text}</settings>")
+    return {el.get("name"): el.get("value", "") for el in root if el.get("name")}
 
 
 class EmulatorDetector:
     """Detects emulator installation and configuration paths"""
-    
-    def __init__(self):
-        self.home = Path.home()
+
+    def __init__(self, home: Optional[Path] = None):
+        self.home = home or Path.home()
         self.app_support = self.home / "Library" / "Application Support"
-    
+
     def detect_all(self) -> Dict[str, Dict[str, str]]:
         """Detect all emulator paths"""
         results = {
@@ -26,7 +39,7 @@ class EmulatorDetector:
             "esde": self.detect_esde()
         }
         return results
-    
+
     def _resolve_path(self, path_str: str, base_dir: Path) -> str:
         """Convert relative path to absolute"""
         if not path_str:
@@ -38,197 +51,172 @@ class EmulatorDetector:
         else:
             p = p.resolve()
         return str(p)
-    
+
     def detect_retroarch(self) -> Dict[str, str]:
-        """Detect RetroArch paths from config"""
+        """Detect RetroArch paths from retroarch.cfg"""
         result = {"saves": "", "bios": "", "detected": False}
-        
-        config_paths = [
-            self.app_support / "RetroArch" / "retroarch.cfg",
-            self.home / ".config" / "retroarch" / "retroarch.cfg"
+
+        # (config file, RetroArch's user folder)
+        candidates = [
+            (self.app_support / "RetroArch" / "config" / "retroarch.cfg",
+             self.app_support / "RetroArch"),
+            (self.app_support / "RetroArch" / "retroarch.cfg", self.app_support / "RetroArch"),
+            (self.home / ".config" / "retroarch" / "retroarch.cfg",
+             self.home / ".config" / "retroarch"),
         ]
-        
-        config_file = None
-        retroarch_dir = None
-        for path in config_paths:
-            if path.exists():
-                config_file = path
-                retroarch_dir = path.parent
-                break
-        
-        if not config_file:
+        found = next(((cfg, root) for cfg, root in candidates if cfg.exists()), None)
+        if not found:
             return result
-        
+        config_file, retroarch_dir = found
         result["detected"] = True
-        
+
         try:
-            with open(config_file, 'r') as f:
-                content = f.read()
-            
-            def get_value(key: str) -> Optional[str]:
-                pattern = rf'^{key}\s*=\s*"?([^"\n]+)"?\s*$'
-                match = re.search(pattern, content, re.MULTILINE)
-                if match:
-                    value = match.group(1).strip('"')
-                    if value and value != "default":
-                        return value
+            content = config_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            content = ""
+
+        def get_value(key: str) -> Optional[str]:
+            match = re.search(rf'^{key}\s*=\s*"?([^"\n]*)"?\s*$', content, re.MULTILINE)
+            if not match:
                 return None
-            
-            saves = get_value("savefile_directory")
-            if saves:
-                result["saves"] = self._resolve_path(saves, retroarch_dir)
-            else:
-                default_saves = retroarch_dir / "saves"
-                if default_saves.exists():
-                    result["saves"] = str(default_saves)
-            
-            bios = get_value("system_directory")
-            if bios:
-                result["bios"] = self._resolve_path(bios, retroarch_dir)
-            else:
-                default_bios = retroarch_dir / "system"
-                if default_bios.exists():
-                    result["bios"] = str(default_bios)
-            
-        except Exception:
-            pass
-        
+            value = match.group(1).strip()
+            # "default" means RetroArch's built-in folder. A leading ":" means
+            # "next to the RetroArch program" (mostly Windows portable installs),
+            # which can't be resolved from here, so fall back to the default.
+            if not value or value == "default" or value.startswith(":"):
+                return None
+            return value
+
+        for key, setting, default in (("saves", "savefile_directory", "saves"),
+                                      ("bios", "system_directory", "system")):
+            value = get_value(setting)
+            if value:
+                result[key] = self._resolve_path(value, retroarch_dir)
+            elif (retroarch_dir / default).exists():
+                result[key] = str(retroarch_dir / default)
+
         return result
-    
+
     def detect_dolphin(self) -> Dict[str, str]:
-        """Detect Dolphin paths from config"""
+        """Detect Dolphin's user folder"""
         result = {"saves": "", "user_dir": "", "detected": False}
-        
+
         dolphin_dir = self.app_support / "Dolphin"
-        config_file = dolphin_dir / "Config" / "Dolphin.ini"
-        
-        if not config_file.exists():
+        if not (dolphin_dir / "Config" / "Dolphin.ini").exists():
             return result
-        
+
         result["detected"] = True
-        
-        try:
-            config = configparser.ConfigParser()
-            config.read(config_file)
-            
-            gc_path = dolphin_dir / "GC"
-            wii_path = dolphin_dir / "Wii"
-            
-            if config.has_option("General", "GCMPath"):
-                raw_path = config.get("General", "GCMPath")
-                gc_path = Path(self._resolve_path(raw_path, dolphin_dir))
-            
-            if gc_path.exists():
-                result["saves"] = str(gc_path)
-            elif wii_path.exists():
-                result["saves"] = str(wii_path)
-            else:
-                result["saves"] = str(dolphin_dir / "GC")
-            
-            result["user_dir"] = str(dolphin_dir)
-            
-        except Exception:
-            result["saves"] = str(dolphin_dir / "GC")
-            result["user_dir"] = str(dolphin_dir)
-        
+        result["user_dir"] = str(dolphin_dir)
+        # GameCube memory cards live under GC/; Wii saves under Wii/
+        result["saves"] = str(dolphin_dir / "GC")
         return result
-    
+
     def detect_pcsx2(self) -> Dict[str, str]:
         """Detect PCSX2 paths from config"""
         result = {"saves": "", "bios": "", "detected": False}
-        
+
         pcsx2_dirs = [
             self.app_support / "PCSX2",
-            self.home / "Library" / "Application Support" / "PCSX2",
             self.home / ".config" / "PCSX2"
         ]
-        
+
         pcsx2_dir = None
         for path in pcsx2_dirs:
             if path.exists():
                 pcsx2_dir = path
                 break
-        
+
         if not pcsx2_dir:
             return result
-        
+
         result["detected"] = True
-        
+
         config_files = [
             pcsx2_dir / "inis" / "PCSX2.ini",
             pcsx2_dir / "inis" / "PCSX2_ui.ini",
             pcsx2_dir / "PCSX2.ini"
         ]
-        
+
         config_file = None
         for path in config_files:
             if path.exists():
                 config_file = path
                 break
-        
+
         try:
             if config_file:
-                config = configparser.ConfigParser()
-                config.read(config_file)
-                
+                config = configparser.ConfigParser(strict=False, interpolation=None)
+                config.read(config_file, encoding="utf-8")
+
                 if config.has_option("Folders", "MemoryCards"):
                     raw_path = config.get("Folders", "MemoryCards")
                     result["saves"] = self._resolve_path(raw_path, pcsx2_dir)
                 if config.has_option("Folders", "Bios"):
                     raw_path = config.get("Folders", "Bios")
                     result["bios"] = self._resolve_path(raw_path, pcsx2_dir)
-        except Exception:
+        except (configparser.Error, OSError, UnicodeDecodeError):
             pass
-        
+
         if not result["saves"]:
             result["saves"] = str(pcsx2_dir / "memcards")
-        
+
         if not result["bios"]:
             result["bios"] = str(pcsx2_dir / "bios")
-        
+
         return result
-    
-    def detect_esde(self) -> Dict[str, str]:
-        """Detect ES-DE paths from config"""
-        result = {"media": "", "roms": "", "detected": False}
-        
-        esde_dirs = [
+
+    def _esde_dir(self) -> Optional[Tuple[Path, Optional[Path]]]:
+        """(ES-DE's data folder, its es_settings.xml if present)"""
+        dirs = []
+        custom = os.environ.get("ESDE_APPDATA_DIR")
+        if custom:
+            dirs.append(Path(custom).expanduser())
+        dirs += [
+            self.home / "ES-DE",                       # ES-DE 2.0 and later
             self.app_support / "ES-DE",
-            self.home / ".emulationstation",
-            self.home / "ES-DE"
+            self.home / ".emulationstation",           # older releases
         ]
-        
-        esde_dir = None
-        for path in esde_dirs:
-            if path.exists():
-                esde_dir = path
-                break
-        
-        if not esde_dir:
+        for d in dirs:
+            for settings in (d / "settings" / "es_settings.xml", d / "es_settings.xml"):
+                if settings.exists():
+                    return d, settings
+        for d in dirs:
+            if (d / "gamelists").is_dir() or (d / "settings").is_dir():
+                return d, None
+        return None
+
+    def detect_esde(self) -> Dict[str, str]:
+        """Detect ES-DE's ROM, media, and gamelist folders"""
+        result = {"media": "", "roms": "", "gamelists": "", "detected": False,
+                  "roms_available": False}
+
+        found = self._esde_dir()
+        if not found:
             return result
-        
+        esde_dir, settings_file = found
         result["detected"] = True
-        
-        settings_file = esde_dir / "es_settings.xml"
-        
-        if settings_file.exists():
+
+        values: Dict[str, str] = {}
+        if settings_file:
             try:
-                tree = ET.parse(settings_file)
-                root = tree.getroot()
-                
-                for setting in root.findall(".//string"):
-                    name = setting.get("name")
-                    value = setting.get("value")
-                    
-                    if name == "MediaDirectory" and value:
-                        result["media"] = self._resolve_path(value, esde_dir)
-                    elif name == "ROMDirectory" and value:
-                        result["roms"] = self._resolve_path(value, esde_dir)
-                        
-            except Exception:
+                values = read_esde_settings(settings_file)
+            except (ET.ParseError, OSError):
                 pass
-        
-        if not result["media"]:
+
+        # Empty means ES-DE's default. Values with %...% placeholders point
+        # next to the ES-DE program and can't be resolved from here.
+        roms = values.get("ROMDirectory", "").strip()
+        if not roms:
+            result["roms"] = str(self.home / "ROMs")
+        elif "%" not in roms:
+            result["roms"] = self._resolve_path(roms, esde_dir)
+
+        media = values.get("MediaDirectory", "").strip()
+        if media and "%" not in media:
+            result["media"] = self._resolve_path(media, esde_dir)
+        else:
             result["media"] = str(esde_dir / "downloaded_media")
-        
+
+        result["gamelists"] = str(esde_dir / "gamelists")
+        result["roms_available"] = bool(result["roms"]) and Path(result["roms"]).is_dir()
         return result
