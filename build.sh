@@ -30,11 +30,14 @@ echo "📥 Installing dependencies..."
 "$PY" -m pip install -q -r requirements.txt
 "$PY" -m pip install -q pyinstaller
 
+# App icon, generated from assets/icon.png (see tools/make_icon.py)
 ICON_ARGS=()
-if [ -f resources/icon.icns ]; then
-    ICON_ARGS=(--icon resources/icon.icns)
+if [ -f assets/icon.png ]; then
+    echo "🎨 Making the app icon..."
+    "$PY" tools/make_icon.py build/icon
+    ICON_ARGS=(--icon build/icon/icon.icns --add-data "build/icon/icon.png:assets")
 else
-    echo "ℹ️  No resources/icon.icns, building with the default icon."
+    echo "ℹ️  No assets/icon.png, building with the default icon."
 fi
 
 echo "🏗️  Building macOS app..."
