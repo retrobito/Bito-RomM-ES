@@ -48,15 +48,31 @@ class BiosPlanTests(unittest.TestCase):
         self.assertEqual(plan_bios("dc_boot.bin", "dc", "/b").destinations[0].path,
                          Path("/b/dc/dc_boot.bin"))
         self.assertEqual(plan_bios("SCPH-70012.bin", "ps2", "/b").destinations[0].path,
-                         Path("/b/pcsx2/bios/SCPH-70012.bin"))
+                         Path("/b/SCPH-70012.bin"))
+
+    def test_ps2_copies_for_pcsx2_and_armsx2(self):
+        plan = plan_bios("ps2.bin", "ps2", "/b", pcsx2_bios_dir="/p", armsx2_bios_dir="/a")
+        self.assertEqual([(d.path, d.label) for d in plan.destinations], [
+            (Path("/b/ps2.bin"), "BIOS folder"),
+            (Path("/p/ps2.bin"), "PCSX2"),
+            (Path("/a/ps2.bin"), "ARMSX2"),
+        ])
+
+    def test_ps2_no_duplicate_when_both_emulators_share_a_folder(self):
+        plan = plan_bios("ps2.bin", "ps2", "/b", pcsx2_bios_dir="/s", armsx2_bios_dir="/s")
+        self.assertEqual([d.label for d in plan.destinations], ["BIOS folder", "PCSX2"])
+
+    def test_arcade_bios_for_fbneo(self):
+        plan = plan_bios("neogeo.zip", "arcade", "/b")
+        self.assertEqual([d.path for d in plan.destinations], [Path("/b/fbneo/neogeo.zip")])
 
     def test_ps2_extra_copy_for_standalone_pcsx2(self):
         plan = plan_bios("SCPH-70012.bin", "ps2", "/b", pcsx2_bios_dir="/p")
         self.assertEqual([d.path for d in plan.destinations],
-                         [Path("/b/pcsx2/bios/SCPH-70012.bin"), Path("/p/SCPH-70012.bin")])
+                         [Path("/b/SCPH-70012.bin"), Path("/p/SCPH-70012.bin")])
 
     def test_ps2_no_duplicate_when_pcsx2_points_at_bios_folder(self):
-        plan = plan_bios("x.bin", "ps2", "/b", pcsx2_bios_dir="/b/pcsx2/bios")
+        plan = plan_bios("x.bin", "ps2", "/b", pcsx2_bios_dir="/b")
         self.assertEqual(len(plan.destinations), 1)
 
     def test_gamecube_ipl(self):

@@ -36,6 +36,7 @@ class EmulatorDetector:
             "retroarch": self.detect_retroarch(),
             "dolphin": self.detect_dolphin(),
             "pcsx2": self.detect_pcsx2(),
+            "armsx2": self.detect_armsx2(),
             "esde": self.detect_esde()
         }
         return results
@@ -113,60 +114,47 @@ class EmulatorDetector:
         result["saves"] = str(dolphin_dir / "GC")
         return result
 
-    def detect_pcsx2(self) -> Dict[str, str]:
-        """Detect PCSX2 paths from config"""
+    def _detect_pcsx2_style(self, folder_names) -> Dict[str, str]:
+        """
+        PCSX2 and emulators forked from it (ARMSX2) keep inis/PCSX2.ini in
+        their data folder, with a [Folders] section whose paths are relative
+        to that data folder.
+        """
         result = {"saves": "", "bios": "", "detected": False}
-
-        pcsx2_dirs = [
-            self.app_support / "PCSX2",
-            self.home / ".config" / "PCSX2"
-        ]
-
-        pcsx2_dir = None
-        for path in pcsx2_dirs:
-            if path.exists():
-                pcsx2_dir = path
-                break
-
-        if not pcsx2_dir:
+        candidates = [self.app_support / n for n in folder_names] + \
+                     [self.home / ".config" / n for n in folder_names]
+        data_dir = next((d for d in candidates if d.exists()), None)
+        if not data_dir:
             return result
-        pcsx2_dir = pcsx2_dir.resolve()
-
+        data_dir = data_dir.resolve()
         result["detected"] = True
 
-        config_files = [
-            pcsx2_dir / "inis" / "PCSX2.ini",
-            pcsx2_dir / "inis" / "PCSX2_ui.ini",
-            pcsx2_dir / "PCSX2.ini"
-        ]
-
-        config_file = None
-        for path in config_files:
-            if path.exists():
-                config_file = path
-                break
-
+        config_files = [data_dir / "inis" / "PCSX2.ini", data_dir / "inis" / "PCSX2_ui.ini",
+                        data_dir / "PCSX2.ini"]
+        config_file = next((f for f in config_files if f.exists()), None)
         try:
             if config_file:
                 config = configparser.ConfigParser(strict=False, interpolation=None)
                 config.read(config_file, encoding="utf-8")
-
                 if config.has_option("Folders", "MemoryCards"):
-                    raw_path = config.get("Folders", "MemoryCards")
-                    result["saves"] = self._resolve_path(raw_path, pcsx2_dir)
+                    result["saves"] = self._resolve_path(
+                        config.get("Folders", "MemoryCards"), data_dir)
                 if config.has_option("Folders", "Bios"):
-                    raw_path = config.get("Folders", "Bios")
-                    result["bios"] = self._resolve_path(raw_path, pcsx2_dir)
+                    result["bios"] = self._resolve_path(config.get("Folders", "Bios"), data_dir)
         except (configparser.Error, OSError, UnicodeDecodeError):
             pass
 
-        if not result["saves"]:
-            result["saves"] = str(pcsx2_dir / "memcards")
-
-        if not result["bios"]:
-            result["bios"] = str(pcsx2_dir / "bios")
-
+        result["saves"] = result["saves"] or str(data_dir / "memcards")
+        result["bios"] = result["bios"] or str(data_dir / "bios")
         return result
+
+    def detect_pcsx2(self) -> Dict[str, str]:
+        """Detect PCSX2's BIOS and memory card folders"""
+        return self._detect_pcsx2_style(["PCSX2"])
+
+    def detect_armsx2(self) -> Dict[str, str]:
+        """Detect ARMSX2 (a PCSX2 fork for Apple Silicon and ARM devices)"""
+        return self._detect_pcsx2_style(["ARMSX2"])
 
     def _esde_dir(self) -> Optional[Tuple[Path, Optional[Path]]]:
         """

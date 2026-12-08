@@ -13,7 +13,7 @@ from typing import Callable, List, Optional
 
 from api.romm_client import DownloadCancelled, RomMClient, RomMError, is_multi_file
 from config.settings import AppSettings
-from platforms.bios import plan_bios
+from platforms.bios import BiosPlan, plan_bios
 from platforms.profiles import system_extensions
 from utils.download_index import DownloadIndex
 from utils.esde import (
@@ -333,6 +333,43 @@ class Downloader:
 
     # BIOS
 
+    def bios_plan(self, firmware: dict, platform_slug: str) -> BiosPlan:
+        """Every place this BIOS file should be written, with any warnings"""
+        try:
+            file_name = safe_name(firmware.get("file_name") or "")
+        except ValueError as e:
+            return BiosPlan(warnings=[str(e)])
+        return plan_bios(
+            file_name,
+            platform_slug,
+            self.settings.bios_folder,
+            dolphin_user_dir=self.settings.dolphin_user_dir,
+            pcsx2_bios_dir=self.settings.pcsx2_bios_dir,
+            armsx2_bios_dir=self.settings.armsx2_bios_dir,
+        )
+
+    def bios_status(self, firmware: dict, platform_slug: str) -> str:
+        """
+        "installed" if every copy is in place (with the right size),
+        "partial" if only some are, "missing" if none are, or
+        "unavailable" if there's nowhere to put it (e.g. no BIOS folder).
+        """
+        plan = self.bios_plan(firmware, platform_slug)
+        if not plan.destinations:
+            return "unavailable"
+        size = firmware.get("file_size_bytes")
+
+        def present(path: Path) -> bool:
+            try:
+                return path.is_file() and (not size or path.stat().st_size == int(size))
+            except (OSError, ValueError):
+                return False
+
+        found = [present(d.path) for d in plan.destinations]
+        if all(found):
+            return "installed"
+        return "partial" if any(found) else "missing"
+
     def download_bios(self, firmware: dict, platform_slug: str,
                       progress_callback: Optional[Callable] = None,
                       cancel: Optional[threading.Event] = None) -> DownloadResult:
@@ -344,27 +381,29 @@ class Downloader:
         """
         try:
             require_folder(self.settings.bios_folder, "BIOS folder")
-            file_name = safe_name(firmware.get("file_name") or "")
-        except (FolderUnavailable, ValueError) as e:
+        except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
 
-        plan = plan_bios(
-            file_name,
-            platform_slug,
-            self.settings.bios_folder,
-            dolphin_user_dir=self.settings.dolphin_user_dir,
-            pcsx2_bios_dir=self.settings.pcsx2_bios_dir,
-        )
+        plan = self.bios_plan(firmware, platform_slug)
         if not plan.destinations:
             return DownloadResult(success=False, error=" ".join(plan.warnings),
                                   warnings=plan.warnings)
 
         first, *others = plan.destinations
+        warnings = list(plan.warnings)
+        copied = []
         try:
             self.client.download_firmware(firmware, first.path, progress_callback, cancel)
             for dest in others:
+                # Never create a missing emulator folder: it may be on a drive
+                # that isn't connected
+                if not dest.root.is_dir():
+                    warnings.append(f"Not copied for {dest.label}: its folder ({dest.root}) "
+                                    "isn't available. Check the folder in Settings.")
+                    continue
                 dest.path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(first.path, dest.path)
+                copied.append(dest.path)
         except DownloadCancelled:
             return DownloadResult(success=False, error="Download cancelled", cancelled=True)
         except RomMError as e:
@@ -374,8 +413,7 @@ class Downloader:
                                   warnings=plan.warnings)
 
         return DownloadResult(success=True, path=first.path,
-                              extra_paths=[d.path for d in others],
-                              warnings=plan.warnings)
+                              extra_paths=copied, warnings=warnings)
 
     # Helpers
 

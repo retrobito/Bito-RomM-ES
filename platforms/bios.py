@@ -5,9 +5,9 @@ The user picks one BIOS folder. It is laid out like RetroArch's system folder
 (mostly flat, with the subfolders some cores require), so RetroArch can point
 straight at it. Standalone emulators are handled as follows:
 
-  PCSX2   PS2 BIOS goes to <bios>/pcsx2/bios, which is where RetroArch's PS2
-          core looks. Point PCSX2's BIOS folder there, or set a separate
-          PCSX2 BIOS folder in the app and files are copied there as well.
+  PCSX2   PS2 BIOS goes in the BIOS folder itself; point PCSX2's and ARMSX2's
+  ARMSX2  BIOS folder at it. If either must use a different folder, set it
+          in the app and the files are copied there as well.
   Dolphin The GameCube IPL must be at <Dolphin user folder>/GC/<region>/IPL.bin,
           which can't be moved, so it is copied there when the Dolphin user
           folder is known. RetroArch's Dolphin core gets its own copy under
@@ -23,10 +23,10 @@ from typing import List, Optional
 # go in the BIOS folder itself.
 BIOS_SUBFOLDERS = {
     "dc": "dc",                       # Flycast
-    "ps2": "pcsx2/bios",              # LRPS2 / PCSX2
     "pc-9800-series": "np2kai",       # Neko Project II Kai
     "sharp-x68000": "keropi",         # PX68k
     "neo-geo-cd": "neocd",            # NeoCD
+    "arcade": "fbneo",                # FinalBurn Neo (neogeo.zip, pgm.zip, ...)
 }
 
 GAMECUBE_SLUG = "ngc"
@@ -40,6 +40,9 @@ _GC_SHARED_FILES = {"dsp_coef.bin", "dsp_rom.bin", "font_western.bin", "font_jap
 class BiosDestination:
     path: Path
     label: str  # shown to the user, e.g. "BIOS folder"
+    # The folder the user chose that this path is inside. It must already
+    # exist before anything is written (it may be on an unplugged drive).
+    root: Path
 
 
 @dataclass
@@ -72,7 +75,8 @@ def _gamecube_relative(file_name: str) -> Optional[Path]:
 
 
 def plan_bios(file_name: str, platform_slug: str, bios_folder: str,
-              dolphin_user_dir: str = "", pcsx2_bios_dir: str = "") -> BiosPlan:
+              dolphin_user_dir: str = "", pcsx2_bios_dir: str = "",
+              armsx2_bios_dir: str = "") -> BiosPlan:
     """Work out every place a firmware file should be written."""
     plan = BiosPlan()
     if not bios_folder:
@@ -83,17 +87,18 @@ def plan_bios(file_name: str, platform_slug: str, bios_folder: str,
     if platform_slug == GAMECUBE_SLUG:
         rel = _gamecube_relative(file_name)
         if rel is None:
-            plan.destinations.append(BiosDestination(root / file_name, "BIOS folder"))
+            plan.destinations.append(BiosDestination(root / file_name, "BIOS folder", root))
             plan.warnings.append(
                 f"Couldn't tell the region of {file_name}. It was saved to the BIOS folder; "
                 "copy it to Dolphin's GC/<USA|EUR|JAP>/IPL.bin yourself."
             )
             return plan
         plan.destinations.append(
-            BiosDestination(root / DOLPHIN_CORE_SYS / rel, "RetroArch Dolphin core")
+            BiosDestination(root / DOLPHIN_CORE_SYS / rel, "RetroArch Dolphin core", root)
         )
         if dolphin_user_dir:
-            plan.destinations.append(BiosDestination(Path(dolphin_user_dir) / rel, "Dolphin"))
+            plan.destinations.append(BiosDestination(Path(dolphin_user_dir) / rel, "Dolphin",
+                                                     Path(dolphin_user_dir)))
         else:
             plan.warnings.append(
                 "Dolphin's user folder isn't set, so the GameCube BIOS was only "
@@ -103,11 +108,17 @@ def plan_bios(file_name: str, platform_slug: str, bios_folder: str,
 
     subfolder = BIOS_SUBFOLDERS.get(platform_slug, "")
     main = (root / subfolder / file_name) if subfolder else (root / file_name)
-    plan.destinations.append(BiosDestination(main, "BIOS folder"))
+    plan.destinations.append(BiosDestination(main, "BIOS folder", root))
 
-    if platform_slug == "ps2" and pcsx2_bios_dir:
-        extra = Path(pcsx2_bios_dir) / file_name
-        if extra.parent.resolve() != main.parent.resolve():
-            plan.destinations.append(BiosDestination(extra, "PCSX2"))
+    if platform_slug == "ps2":
+        # Standalone PS2 emulators each read their own BIOS folder
+        used = {main.parent.resolve()}
+        for folder, label in ((pcsx2_bios_dir, "PCSX2"), (armsx2_bios_dir, "ARMSX2")):
+            if not folder:
+                continue
+            extra = Path(folder) / file_name
+            if extra.parent.resolve() not in used:
+                used.add(extra.parent.resolve())
+                plan.destinations.append(BiosDestination(extra, label, Path(folder)))
 
     return plan

@@ -2,17 +2,22 @@
 Game browsing widget with grid view and lazy loading
 """
 
+import shutil
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
-    QLabel, QFrame, QApplication
+    QLabel, QFrame, QApplication, QMenu, QToolButton
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect
 from PyQt6.QtGui import QPixmap, QImage
 
 from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
-from utils.downloader import Downloader
+from utils.downloader import Downloader, FolderUnavailable, require_folder
+from ui.download_manager import DownloadManager
+from ui.downloads_panel import format_size
 from ui.game_detail import GameDetailWidget
+from ui.widgets import NoticeBar
 from ui import threads
 
 
@@ -267,10 +272,11 @@ class FlowGridWidget(QWidget):
 class GameBrowser(QWidget):
     """Main game browsing widget with lazy loading"""
     
-    def __init__(self, client: RomMClient, settings: AppSettings):
+    def __init__(self, client: RomMClient, settings: AppSettings, manager: DownloadManager):
         super().__init__()
         self.client = client
         self.settings = settings
+        self.manager = manager
         self.downloader = Downloader(client, settings)
         self.current_roms = []
         self.cards = {}  # rom_id -> GameCard
@@ -308,7 +314,31 @@ class GameBrowser(QWidget):
         header_layout.addWidget(self.count_label)
         
         header_layout.addStretch()
+
+        # "Download All", with artwork updates for games you already have in its menu
+        self.bulk_btn = QToolButton()
+        self.bulk_btn.setText("Download All")
+        self.bulk_btn.setToolTip("Download every game shown here that you don't have yet")
+        self.bulk_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.bulk_btn.clicked.connect(self._download_all)
+        menu = QMenu(self.bulk_btn)
+        menu.addAction("Download All Missing Games…", self._download_all)
+        menu.addAction("Update Artwork & Details for Downloaded Games…", self._update_all)
+        self.bulk_btn.setMenu(menu)
+        self.bulk_btn.setEnabled(False)
+        self.bulk_btn.setStyleSheet(
+            "QToolButton { background: #0066cc; color: white; border-radius: 5px;"
+            " padding: 6px 12px; font-weight: bold; }"
+            "QToolButton:disabled { background: #444; color: #999; }")
+        header_layout.addWidget(self.bulk_btn)
         layout.addWidget(header)
+
+        # Confirmations and messages, inside the window (no popups)
+        self.notice = NoticeBar()
+        notice_row = QHBoxLayout()
+        notice_row.setContentsMargins(10, 6, 10, 0)
+        notice_row.addWidget(self.notice)
+        layout.addLayout(notice_row)
         
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
@@ -322,10 +352,10 @@ class GameBrowser(QWidget):
         self.scroll_area.setWidget(self.grid_widget)
         layout.addWidget(self.scroll_area)
         
-        self.detail_widget = GameDetailWidget(self.client, self.settings)
+        self.detail_widget = GameDetailWidget(self.client, self.settings, self.manager)
         self.detail_widget.hide()
         self.detail_widget.close_requested.connect(self._hide_detail)
-        self.detail_widget.downloaded.connect(self.mark_downloaded)
+        self.manager.rom_downloaded.connect(self.mark_downloaded)
         layout.addWidget(self.detail_widget)
     
     def _on_scroll(self):
@@ -404,6 +434,7 @@ class GameBrowser(QWidget):
             self.cards[rom.get("id")] = card
         
         self.count_label.setText(f"{len(roms)} games")
+        self.bulk_btn.setEnabled(bool(roms))
         
         # Load visible covers after grid is populated
         QTimer.singleShot(100, self._load_visible_covers)
@@ -465,6 +496,9 @@ class GameBrowser(QWidget):
         """Run a ROM fetch; results of any earlier fetch still running are ignored"""
         self._fetch_generation += 1
         generation = self._fetch_generation
+        self.current_roms = []
+        self.bulk_btn.setEnabled(False)  # until the new list arrives
+        self.notice.hide()  # a confirmation was about the previous list
         thread.loaded.connect(
             lambda roms: generation == self._fetch_generation and self._populate_grid(roms))
         thread.error.connect(
@@ -473,9 +507,64 @@ class GameBrowser(QWidget):
 
     def _on_error(self, error: str):
         self.count_label.setText(f"Error: {error}")
+
+    # Bulk downloads
+
+    def _view_name(self) -> str:
+        return self.title_label.text()
+
+    def _download_all(self):
+        roms = self.current_roms
+        try:
+            roms_root = require_folder(self.settings.roms_folder, "ROMs folder")
+        except FolderUnavailable as e:
+            self.notice.show_notice(str(e), "error")
+            return
+
+        busy = self.manager.active_rom_ids()
+        have_ids = {r.get("id") for r in roms if self.downloader.is_rom_downloaded(r)}
+        missing = [r for r in roms if r.get("id") not in have_ids and r.get("id") not in busy]
+        if not missing:
+            self.notice.show_notice(
+                f"You already have every game in {self._view_name()}, "
+                "or the rest are already in the download queue.", "info")
+            return
+
+        size = sum(int(r.get("fs_size_bytes") or 0) for r in missing)
+        free = shutil.disk_usage(roms_root).free
+        largest = max(int(r.get("fs_size_bytes") or 0) for r in missing)
+        if size + largest > free:
+            # Multi-file games are briefly stored twice (zip + unpacked)
+            self.notice.show_notice(
+                f"Not enough space: these {len(missing)} games need {format_size(size)}, but "
+                f"only {format_size(free)} is free on the drive with your ROMs folder.", "error")
+            return
+
+        text = (f"<b>Download {len(missing)} games from {self._view_name()}?</b> "
+                f"{format_size(size)} ({format_size(free)} free).")
+        if have_ids:
+            text += f" {len(have_ids)} you already have will be skipped."
+        text += " Artwork and game details are saved with each game."
+        self.notice.show_notice(text, "question",
+                                actions=[("Download", lambda: self.manager.enqueue_roms(missing))],
+                                dismiss="Cancel")
+
+    def _update_all(self):
+        busy = self.manager.active_rom_ids()
+        have = [r for r in self.current_roms
+                if r.get("id") not in busy and self.downloader.is_rom_downloaded(r)]
+        if not have:
+            self.notice.show_notice(
+                f"You haven't downloaded any games from {self._view_name()} yet.", "info")
+            return
+        self.notice.show_notice(
+            f"<b>Update artwork and game details for the {len(have)} games from "
+            f"{self._view_name()} you've downloaded?</b> Games aren't downloaded again; "
+            "artwork you already have is replaced with RomM's.", "question",
+            actions=[("Update", lambda: self.manager.enqueue_roms(have, artwork_only=True))],
+            dismiss="Cancel")
     
     def cleanup(self):
         """Clean up resources"""
         self.scroll_timer.stop()
-        self.detail_widget.cancel_download()
         self.active_loaders.clear()

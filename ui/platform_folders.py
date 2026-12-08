@@ -6,7 +6,6 @@ Shared by the setup wizard and the Settings dialog.
 from typing import Dict, List
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
@@ -15,6 +14,7 @@ from PyQt6.QtWidgets import (
 from api.romm_client import RomMClient
 from platforms.profiles import default_folder, esde_system_name
 from ui import threads
+from ui.widgets import set_text_color
 
 COL_NAME, COL_SLUG, COL_FOLDER, COL_ESDE = range(4)
 
@@ -63,7 +63,7 @@ class PlatformFoldersTable(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(COL_SLUG, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(COL_FOLDER, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(COL_FOLDER, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(COL_ESDE, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -164,11 +164,11 @@ class PlatformFoldersTable(QWidget):
         full_name = esde_system_name(folder or self._defaults.get(slug, ""))
         if full_name:
             esde_item.setText(f"✓ {full_name}")
-            esde_item.setForeground(QColor())
+            set_text_color(esde_item, None, None)
             esde_item.setToolTip("")
         else:
             esde_item.setText("⚠ Not an ES-DE system")
-            esde_item.setForeground(QColor("#d08000"))
+            set_text_color(esde_item, None, "#d08000")
             esde_item.setToolTip("ES-DE won't show games from this folder "
                                  "unless you've added it as a custom system.")
         self._loading = was_loading

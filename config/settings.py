@@ -39,7 +39,12 @@ DEFAULTS: Dict[str, Any] = {
         "pcsx2": {
             "saves": "",
             # Optional: PCSX2's own BIOS folder, if it doesn't point at
-            # <bios>/pcsx2/bios. PS2 BIOS files are copied there too.
+            # the BIOS folder. PS2 BIOS files are copied there too.
+            "bios": ""
+        },
+        "armsx2": {
+            "saves": "",
+            # ARMSX2's BIOS folder; PS2 BIOS files are copied there too
             "bios": ""
         },
         "esde": {
@@ -232,6 +237,15 @@ class AppSettings:
     @pcsx2_bios_dir.setter
     def pcsx2_bios_dir(self, value: str):
         self._settings["paths"]["pcsx2"]["bios"] = value
+        self.save()
+
+    @property
+    def armsx2_bios_dir(self) -> str:
+        return self._settings["paths"]["armsx2"]["bios"]
+
+    @armsx2_bios_dir.setter
+    def armsx2_bios_dir(self, value: str):
+        self._settings["paths"]["armsx2"]["bios"] = value
         self.save()
 
     def get_emulator_path(self, emulator: str, path_type: str) -> str:
