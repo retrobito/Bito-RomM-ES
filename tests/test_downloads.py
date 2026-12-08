@@ -71,11 +71,12 @@ class MediaStemTests(TempDirTest):
         (d / "a.bin").write_bytes(b"x")
         self.assertEqual(media_stem(d), "Dr. Mario (USA)")
 
-    def test_directory_as_file(self):
+    def test_directory_as_file_keeps_extension(self):
+        # ES-DE only strips extensions from files, never from folders
         d = self.tmp / "Game (USA).m3u"
         d.mkdir()
         (d / "Game (USA).m3u").write_text("x")
-        self.assertEqual(media_stem(d), "Game (USA)")
+        self.assertEqual(media_stem(d), "Game (USA).m3u")
 
 
 class ArrangeFolderTests(TempDirTest):
@@ -276,7 +277,7 @@ class DownloaderTests(TempDirTest):
         self.assertEqual(d.local_entry(rom), self.roms / "psx" / "Game (USA).m3u")
 
         d.download_cover(rom)
-        self.assertTrue((self.media / "psx" / "covers" / "Game (USA).png").exists())
+        self.assertTrue((self.media / "psx" / "covers" / "Game (USA).m3u.png").exists())
 
     def test_cancel_while_unpacking_leaves_nothing(self):
         rom = {"id": 5, "fs_name": "Game", "platform_slug": "psx", "has_multiple_files": True}
@@ -291,6 +292,24 @@ class DownloaderTests(TempDirTest):
             rom, cancel=cancel, stage_callback=on_stage)
         self.assertTrue(result.cancelled)
         self.assertEqual(self.files_under(self.roms / "psx"), [])
+
+    def test_cover_creates_missing_media_folder(self):
+        rom = {"id": 6, "fs_name": "g.sfc", "platform_slug": "snes"}
+        self.settings.esde_media_path = str(self.tmp / "new_media")
+        d = Downloader(FakeClient(b"x"), self.settings)
+        result = d.download_rom(rom)
+        cover = d.download_cover(rom, result.path)
+        self.assertTrue(cover.success, cover.error)
+        self.assertTrue((self.tmp / "new_media" / "snes" / "covers" / "g.png").exists())
+
+    def test_cover_refuses_when_drive_missing(self):
+        rom = {"id": 7, "fs_name": "g.sfc", "platform_slug": "snes"}
+        self.settings.esde_media_path = str(self.tmp / "Drive" / "ES-DE" / "media")
+        d = Downloader(FakeClient(b"x"), self.settings)
+        cover = d.download_cover(rom, d.download_rom(rom).path)
+        self.assertFalse(cover.success)
+        self.assertIn("isn't available", cover.error)
+        self.assertFalse((self.tmp / "Drive").exists())
 
     def test_unsafe_name_stays_inside(self):
         rom = {"id": 3, "fs_name": "../../evil.sfc", "platform_slug": "snes"}
@@ -323,7 +342,17 @@ class DetectionTests(TempDirTest):
         self.assertTrue(esde["detected"])
         self.assertEqual(esde["roms"], str((self.tmp / "Games").resolve()))
         self.assertTrue(esde["roms_available"])
-        self.assertEqual(esde["media"], str(self.tmp / "ES-DE" / "downloaded_media"))
+        self.assertEqual(esde["media"], str((self.tmp / "ES-DE").resolve() / "downloaded_media"))
+
+    def test_esde_folder_behind_symlink_shows_real_location(self):
+        drive = self.tmp / "Drive" / "ES-DE"
+        (drive / "settings").mkdir(parents=True)
+        (drive / "settings" / "es_settings.xml").write_text("")
+        (self.tmp / "ES-DE").symlink_to(drive)
+        esde = EmulatorDetector(home=self.tmp).detect_esde()
+        real = drive.resolve()
+        self.assertEqual(esde["media"], str(real / "downloaded_media"))
+        self.assertEqual(esde["gamelists"], str(real / "gamelists"))
 
     def test_esde_default_rom_folder(self):
         (self.tmp / "ES-DE" / "settings").mkdir(parents=True)
@@ -343,7 +372,7 @@ class DetectionTests(TempDirTest):
         result = EmulatorDetector(home=self.tmp).detect_retroarch()
         self.assertTrue(result["detected"])
         self.assertEqual(result["bios"], str((self.tmp / "bios").resolve()))
-        self.assertEqual(result["saves"], str(ra / "saves"))
+        self.assertEqual(result["saves"], str(ra.resolve() / "saves"))
 
     def test_pcsx2_bios_folder(self):
         pcsx2 = self.tmp / "Library" / "Application Support" / "PCSX2"

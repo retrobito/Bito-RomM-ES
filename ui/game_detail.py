@@ -18,41 +18,47 @@ from ui import threads
 
 
 class DownloadThread(QThread):
-    """Downloads a ROM and then its cover art"""
+    """Downloads a ROM (unless it's already there), then its artwork and details"""
     progress = pyqtSignal(int, int)
-    stage = pyqtSignal(str)  # "Downloading", "Finishing", "Unpacking", "Saving cover art"
-    done = pyqtSignal(int, bool, str)  # rom id, success, message
+    stage = pyqtSignal(str)  # e.g. "Downloading", "Unpacking", "Saving screenshots"
+    done = pyqtSignal(int, bool, str, str)  # rom id, success, message, warning
 
-    def __init__(self, downloader: Downloader, rom: dict, download_cover: bool = True):
+    def __init__(self, downloader: Downloader, rom: dict, download_rom: bool = True):
         super().__init__()
         self.downloader = downloader
         self.rom = rom
-        self.download_cover = download_cover
+        self.download_rom = download_rom
         self.cancel_event = threading.Event()
 
     def run(self):
         rom_id = self.rom.get("id")
         try:
-            result = self.downloader.download_rom(
-                self.rom,
-                progress_callback=lambda d, t: self.progress.emit(d, t),
-                cancel=self.cancel_event,
-                stage_callback=self.stage.emit,
-            )
-            if not result.success:
-                self.done.emit(rom_id, False, result.error or "Download failed")
-                return
+            entry = None
+            if self.download_rom:
+                result = self.downloader.download_rom(
+                    self.rom,
+                    progress_callback=lambda d, t: self.progress.emit(d, t),
+                    cancel=self.cancel_event,
+                    stage_callback=self.stage.emit,
+                )
+                if not result.success:
+                    self.done.emit(rom_id, False, result.error or "Download failed", "")
+                    return
+                entry = result.path
 
-            message = f"Downloaded to {result.path}"
-            if self.download_cover:
-                self.stage.emit("Saving cover art")
-                cover = self.downloader.download_cover(self.rom, result.path)
-                if not cover.success:
-                    message += f" (no cover art: {cover.error})"
-            self.done.emit(rom_id, True, message)
+            extras = self.downloader.download_extras(
+                self.rom, entry, cancel=self.cancel_event, stage_callback=self.stage.emit)
+            if extras.cancelled and not self.download_rom:
+                self.done.emit(rom_id, False, "Cancelled", "")
+                return
+            warnings = list(extras.warnings)
+            if not extras.success and not extras.cancelled:
+                warnings.insert(0, extras.error or "Artwork and details weren't saved")
+            saved = ", ".join(extras.saved) if extras.saved else "nothing new"
+            self.done.emit(rom_id, True, f"Saved {saved}", " ".join(warnings))
 
         except Exception as e:
-            self.done.emit(rom_id, False, str(e))
+            self.done.emit(rom_id, False, str(e), "")
 
 
 class CoverThread(QThread):
@@ -125,6 +131,7 @@ class GameDetailWidget(QFrame):
         info_layout.addWidget(self.file_label)
         
         self.status_label = QLabel("Not Downloaded")
+        self.status_label.setWordWrap(True)
         self.status_label.setStyleSheet("color: #f90;")
         self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info_layout.addWidget(self.status_label)
@@ -224,14 +231,15 @@ class GameDetailWidget(QFrame):
             return
         self.progress_bar.setVisible(self._downloading_current())
         if self._downloading_current():
-            self._set_status(self.STAGE_TEXT.get(self._download_stage, ("Downloading…",))[0],
-                             "#2196f3")
+            self._set_status(
+                self.STAGE_TEXT.get(self._download_stage, (f"{self._download_stage}…",))[0],
+                "#2196f3")
             self.download_btn.setText("Cancel Download")
             self.download_btn.setEnabled(True)
         elif self.downloader.is_rom_downloaded(rom):
             self._set_status("✓ Downloaded", "#4caf50")
-            self.download_btn.setText("Already Downloaded")
-            self.download_btn.setEnabled(False)
+            self.download_btn.setText("Update Artwork & Details")
+            self.download_btn.setEnabled(True)
         elif self._downloading():
             self._set_status("Not Downloaded", "#f90")
             self.download_btn.setText("Another Download Running")
@@ -277,7 +285,9 @@ class GameDetailWidget(QFrame):
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("Downloading %p%")
         self.progress_bar.setTextVisible(True)
-        thread = DownloadThread(self.downloader, self.current_rom, download_cover=True)
+        already_there = self.downloader.is_rom_downloaded(self.current_rom)
+        thread = DownloadThread(self.downloader, self.current_rom,
+                                download_rom=not already_there)
         thread.progress.connect(self._on_download_progress)
         thread.stage.connect(self._on_download_stage)
         thread.done.connect(self._on_download_finished)
@@ -320,10 +330,16 @@ class GameDetailWidget(QFrame):
         else:
             self.progress_bar.setRange(0, 0)  # size unknown: busy indicator
 
-    def _on_download_finished(self, rom_id: int, success: bool, message: str):
+    def _on_download_finished(self, rom_id: int, success: bool, message: str, warning: str):
         self._download_thread = None
         if success:
             self.downloaded.emit(rom_id)
         self._refresh_state()
-        if self.current_rom and self.current_rom.get("id") == rom_id and not success:
+        if not self.current_rom or self.current_rom.get("id") != rom_id:
+            return
+        if not success:
             self._set_status(f"Error: {message}", "#f44336")
+        elif warning:
+            self._set_status(f"✓ Downloaded. {message}. {warning}", "#f90")
+        else:
+            self._set_status(f"✓ Downloaded. {message}.", "#4caf50")

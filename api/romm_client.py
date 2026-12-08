@@ -228,6 +228,20 @@ class RomMClient:
         except requests.exceptions.RequestException:
             return None
 
+    def get_asset(self, path: str) -> Optional[bytes]:
+        """A small file RomM serves (e.g. an image), or None if unavailable"""
+        try:
+            response = self.session.get(self.server_url + path, timeout=TIMEOUT)
+            response.raise_for_status()
+            return response.content
+        except requests.exceptions.RequestException:
+            return None
+
+    def download_asset(self, path: str, destination: Path,
+                       cancel: Optional[threading.Event] = None) -> Path:
+        """Stream a large file RomM serves (e.g. a video) to destination"""
+        return self._download(self.server_url + path, destination, cancel=cancel)
+
     def download_rom(self, rom: dict, destination: Path,
                      progress_callback: Optional[ProgressCallback] = None,
                      cancel: Optional[threading.Event] = None,

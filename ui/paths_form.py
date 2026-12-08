@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox,
-    QLineEdit, QPushButton, QLabel, QFileDialog
+    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, QGridLayout,
+    QLineEdit, QPushButton, QLabel, QFileDialog, QCheckBox
 )
 
 from config.settings import AppSettings
 from detection.emulator_paths import EmulatorDetector
+from utils.esde import MEDIA_TYPES
 
 
 def _hint(text: str) -> QLabel:
@@ -53,6 +54,22 @@ class PathsForm(QWidget):
         esde = QGroupBox("ES-DE")
         form = QFormLayout(esde)
         form.addRow("Media folder:", self._path_row("esde_media", "Choose ES-DE's media folder"))
+        form.addRow("Gamelists folder:", self._path_row(
+            "esde_gamelists", "Choose ES-DE's gamelists folder"))
+        form.addRow("", _hint(
+            "Game titles, descriptions, release dates, etc. from RomM are saved here. "
+            "Usually ~/ES-DE/gamelists."))
+
+        media_box = QWidget()
+        grid = QGridLayout(media_box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self._media_checks = {}
+        for i, (folder, label) in enumerate(MEDIA_TYPES):
+            check = QCheckBox(label)
+            self._media_checks[folder] = check
+            grid.addWidget(check, i // 3, i % 3)
+        form.addRow("Download:", media_box)
+        form.addRow("", _hint("Artwork RomM has for each game. Videos and manuals can be large."))
         layout.addWidget(esde)
 
         emus = QGroupBox("Emulators")
@@ -159,6 +176,7 @@ class PathsForm(QWidget):
                     "setting in ES-DE under Other Settings, then click Detect Folders again.")
             self._fill_if_empty("roms", esde.get("roms", ""))
             self._fill_if_empty("esde_media", esde.get("media", ""))
+            self._fill_if_empty("esde_gamelists", esde.get("gamelists", ""))
         else:
             missing.append("ES-DE")
 
@@ -182,6 +200,10 @@ class PathsForm(QWidget):
         self.set_value("roms", settings.roms_folder)
         self.set_value("bios", settings.bios_folder)
         self.set_value("esde_media", settings.esde_media_path)
+        self.set_value("esde_gamelists", settings.esde_gamelists_path)
+        chosen = set(settings.esde_media_types)
+        for folder, check in self._media_checks.items():
+            check.setChecked(folder in chosen)
         self.set_value("dolphin_user", settings.dolphin_user_dir)
         self.set_value("pcsx2_bios", settings.pcsx2_bios_dir)
         self.set_value("ra_saves", settings.get_emulator_path("retroarch", "saves"))
@@ -192,6 +214,8 @@ class PathsForm(QWidget):
         settings.roms_folder = self.value("roms")
         settings.bios_folder = self.value("bios")
         settings.esde_media_path = self.value("esde_media")
+        settings.esde_gamelists_path = self.value("esde_gamelists")
+        settings.esde_media_types = [f for f, c in self._media_checks.items() if c.isChecked()]
         settings.dolphin_user_dir = self.value("dolphin_user")
         settings.pcsx2_bios_dir = self.value("pcsx2_bios")
         settings.set_emulator_path("retroarch", "saves", self.value("ra_saves"))
