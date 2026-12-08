@@ -5,6 +5,7 @@ Download utilities for ROMs, BIOS, and cover art
 import os
 import shutil
 import threading
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,12 +16,14 @@ from config.settings import AppSettings
 from platforms.bios import plan_bios
 from platforms.profiles import system_extensions
 from utils.download_index import DownloadIndex
+from utils.esde import (
+    IMAGE_EXTENSIONS, MEDIA_TYPES, esde_is_running, game_details, media_sources,
+    update_gamelist,
+)
 from utils.files import (
     arrange_game_folder, extract_zip, flatten_single_folder, image_for_esde,
     media_stem, safe_name,
 )
-
-ESDE_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
 
 
 class FolderUnavailable(Exception):
@@ -36,6 +39,7 @@ class DownloadResult:
     extra_paths: List[Path] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     cancelled: bool = False
+    saved: List[str] = field(default_factory=list)  # what was saved, for messages
 
 
 def require_folder(path: str, label: str) -> Path:
@@ -54,6 +58,27 @@ def require_folder(path: str, label: str) -> Path:
             "drive, check that the drive is connected."
         )
     return folder
+
+
+def ensure_folder(path: str, label: str) -> Path:
+    """
+    Like require_folder, but creates the folder if the place it goes exists.
+
+    For folders the app fills itself (e.g. ES-DE's media folder, which ES-DE
+    only creates once it has scraped something). Still refuses when the
+    parent is missing, which usually means the drive isn't connected.
+    """
+    if not path:
+        raise FolderUnavailable(f"No {label} is set. Choose one in Settings.")
+    folder = Path(path)
+    if folder.is_dir():
+        return folder
+    parent = folder.parent
+    # Anything directly in /Volumes is a drive's mount point; never create one.
+    if parent.is_dir() and parent != Path("/Volumes"):
+        folder.mkdir()
+        return folder
+    return require_folder(path, label)  # raises with the "not available" message
 
 
 class Downloader:
@@ -175,48 +200,136 @@ class Downloader:
         """Check if a ROM is already downloaded"""
         return self.local_entry(rom) is not None
 
-    # Cover art
+    # Artwork and game details
+
+    def _save_image(self, folder: Path, stem: str, data: bytes) -> Path:
+        """Write an image as <folder>/<stem>.png|.jpg, replacing other formats"""
+        image = image_for_esde(data)
+        if image is None:
+            raise ValueError("not an image ES-DE can use")
+        content, ext = image
+        folder.mkdir(parents=True, exist_ok=True)
+        for other in IMAGE_EXTENSIONS:
+            if other != ext:
+                old = folder / (stem + other)
+                if old.exists():
+                    old.unlink()
+        destination = folder / (stem + ext)
+        tmp = folder / f".{stem}{ext}.part"
+        tmp.write_bytes(content)
+        os.replace(tmp, destination)
+        return destination
 
     def download_cover(self, rom: dict, entry: Optional[Path] = None) -> DownloadResult:
         """
         Save RomM's cover where ES-DE looks for it:
-        <media>/<system>/covers/<ROM file name without extension>.png|.jpg
+        <media>/<system>/covers/<name ES-DE uses for the game>.png|.jpg
         """
         try:
-            require_folder(self.settings.esde_media_path, "ES-DE media folder")
+            ensure_folder(self.settings.esde_media_path, "ES-DE media folder")
             entry = entry or self.local_entry(rom)
             if entry is None:
                 return DownloadResult(success=False, error="The game isn't downloaded")
-
             data = self.client.get_rom_cover(rom)
             if not data:
                 return DownloadResult(success=False, error="No cover art available")
-            image = image_for_esde(data)
-            if image is None:
-                return DownloadResult(success=False, error="The cover isn't an image ES-DE can use")
-            content, ext = image
-
-            slug, fs_slug = self._platform_of(rom)
-            covers = self.settings.get_media_dir(slug, "covers", fs_slug)
-            covers.mkdir(parents=True, exist_ok=True)
-            stem = media_stem(entry)
-            destination = covers / (stem + ext)
-
-            # ES-DE picks one image per game; drop any in another format
-            for other in ESDE_IMAGE_EXTENSIONS:
-                if other != ext:
-                    old = covers / (stem + other)
-                    if old.exists():
-                        old.unlink()
-            tmp = covers / f".{stem}{ext}.part"
-            tmp.write_bytes(content)
-            os.replace(tmp, destination)
-            return DownloadResult(success=True, path=destination)
-
+            folder = Path(self.settings.esde_media_path) / entry.parent.name / "covers"
+            path = self._save_image(folder, media_stem(entry), data)
+            return DownloadResult(success=True, path=path)
         except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
+        except ValueError as e:
+            return DownloadResult(success=False, error=f"The cover is {e}")
         except OSError as e:
             return DownloadResult(success=False, error=f"Couldn't save the cover: {e}")
+
+    def download_extras(self, rom: dict, entry: Optional[Path] = None,
+                        cancel: Optional[threading.Event] = None,
+                        stage_callback: Optional[Callable[[str], None]] = None) -> DownloadResult:
+        """
+        Save RomM's artwork and game details for ES-DE: each media type the
+        user chose goes in <media>/<system>/<type>/, and the title,
+        description, etc. go in <gamelists>/<system>/gamelist.xml.
+
+        Missing artwork is normal and not reported. Anything that fails is
+        listed in the result's warnings; the result only fails outright if
+        the game itself can't be found or RomM can't be reached.
+        """
+        stage = stage_callback or (lambda name: None)
+        entry = entry or self.local_entry(rom)
+        if entry is None:
+            return DownloadResult(success=False, error="The game isn't downloaded")
+
+        stage("Getting game details")
+        try:
+            rom = {**rom, **(self.client.get_rom(rom.get("id")) or {})}
+        except RomMError as e:
+            return DownloadResult(success=False, error=f"Couldn't get game details from RomM: {e}")
+
+        # ES-DE names media and gamelists after the folder the game is in
+        system = entry.parent.name
+        stem = media_stem(entry)
+        saved: List[str] = []
+        warnings: List[str] = []
+        labels = dict(MEDIA_TYPES)
+
+        kinds = self.settings.esde_media_types
+        if kinds:
+            try:
+                media_root = ensure_folder(self.settings.esde_media_path, "ES-DE media folder")
+            except FolderUnavailable as e:
+                warnings.append(f"Artwork wasn't saved. {e}")
+                kinds = []
+        sources = media_sources(rom)
+
+        for kind in kinds:
+            if cancel is not None and cancel.is_set():
+                return DownloadResult(success=False, error="Download cancelled",
+                                      cancelled=True, warnings=warnings)
+            label = labels[kind]
+            if kind != "covers" and kind not in sources:
+                continue  # RomM doesn't have this one
+            stage(f"Saving {label.lower()}")
+            folder = media_root / system / kind
+            try:
+                if kind == "covers":
+                    data = self.client.get_rom_cover(rom)
+                    if not data:
+                        continue
+                    self._save_image(folder, stem, data)
+                elif kind in ("videos", "manuals"):
+                    source = sources[kind]
+                    ext = Path(source.split("?")[0]).suffix.lower()
+                    ext = ext or (".mp4" if kind == "videos" else ".pdf")
+                    folder.mkdir(parents=True, exist_ok=True)
+                    self.client.download_asset(source, folder / (stem + ext), cancel)
+                else:
+                    data = self.client.get_asset(sources[kind])
+                    if not data:
+                        warnings.append(f"Couldn't download the {label.lower()} from RomM")
+                        continue
+                    self._save_image(folder, stem, data)
+                saved.append(label.lower())
+            except DownloadCancelled:
+                return DownloadResult(success=False, error="Download cancelled",
+                                      cancelled=True, warnings=warnings)
+            except (RomMError, OSError, ValueError) as e:
+                warnings.append(f"{label}: {e}")
+
+        stage("Saving game details")
+        try:
+            gamelists = ensure_folder(self.settings.esde_gamelists_path, "ES-DE gamelists folder")
+            update_gamelist(gamelists / system / "gamelist.xml", entry.name, game_details(rom))
+            saved.append("game details")
+            if esde_is_running():
+                warnings.append("ES-DE is open, so it won't show the new details until you "
+                                "quit and reopen it.")
+        except FolderUnavailable as e:
+            warnings.append(f"Game details weren't saved. {e}")
+        except (OSError, ET.ParseError) as e:
+            warnings.append(f"Couldn't update ES-DE's game list: {e}")
+
+        return DownloadResult(success=True, path=entry, warnings=warnings, saved=saved)
 
     # BIOS
 

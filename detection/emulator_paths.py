@@ -68,6 +68,7 @@ class EmulatorDetector:
         if not found:
             return result
         config_file, retroarch_dir = found
+        retroarch_dir = retroarch_dir.resolve()  # show real locations, not symlinks
         result["detected"] = True
 
         try:
@@ -106,6 +107,7 @@ class EmulatorDetector:
             return result
 
         result["detected"] = True
+        dolphin_dir = dolphin_dir.resolve()
         result["user_dir"] = str(dolphin_dir)
         # GameCube memory cards live under GC/; Wii saves under Wii/
         result["saves"] = str(dolphin_dir / "GC")
@@ -128,6 +130,7 @@ class EmulatorDetector:
 
         if not pcsx2_dir:
             return result
+        pcsx2_dir = pcsx2_dir.resolve()
 
         result["detected"] = True
 
@@ -166,7 +169,12 @@ class EmulatorDetector:
         return result
 
     def _esde_dir(self) -> Optional[Tuple[Path, Optional[Path]]]:
-        """(ES-DE's data folder, its es_settings.xml if present)"""
+        """
+        (ES-DE's data folder, its es_settings.xml if present).
+
+        The folder is returned with symlinks resolved, so a ~/ES-DE that links
+        to an external drive is shown as the drive's path.
+        """
         dirs = []
         custom = os.environ.get("ESDE_APPDATA_DIR")
         if custom:
@@ -179,10 +187,10 @@ class EmulatorDetector:
         for d in dirs:
             for settings in (d / "settings" / "es_settings.xml", d / "es_settings.xml"):
                 if settings.exists():
-                    return d, settings
+                    return d.resolve(), settings
         for d in dirs:
             if (d / "gamelists").is_dir() or (d / "settings").is_dir():
-                return d, None
+                return d.resolve(), None
         return None
 
     def detect_esde(self) -> Dict[str, str]:

@@ -68,23 +68,17 @@ def image_for_esde(data: bytes) -> Optional[Tuple[bytes, str]]:
 
 # Where ES-DE looks for media
 
-def is_directory_as_file(entry: Path) -> bool:
-    """
-    True for ES-DE's "directory interpreted as file": a folder named like a
-    game file (e.g. 'Game.m3u/') that contains a file with the same name.
-    """
-    return entry.is_dir() and (entry / entry.name).is_file()
-
-
 def media_stem(entry: Path) -> str:
     """
-    Name ES-DE expects for a game's media files (without extension).
+    Name ES-DE expects for a game's media files (without the image extension).
 
-    ES-DE matches media to the ROM's file name, not the game's title:
-    'Super Mario World (USA).sfc' -> 'Super Mario World (USA)'. A plain
-    folder keeps its full name, since it has no extension.
+    ES-DE uses the ROM's name, not the game's title, and only strips the
+    extension from files: 'Super Mario World (USA).sfc' -> 'Super Mario World (USA)'.
+    Folders keep their full name, including ones it treats as a game file:
+    'Night Trap (USA).m3u/' -> 'Night Trap (USA).m3u'.
+    (ES-DE's FileSystemUtil getStem() skips directories.)
     """
-    if entry.is_dir() and not is_directory_as_file(entry):
+    if entry.is_dir():
         return entry.name
     return Path(entry.name).stem
 

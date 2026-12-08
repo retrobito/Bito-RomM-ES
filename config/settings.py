@@ -12,6 +12,7 @@ from platformdirs import user_data_dir, user_config_dir
 
 from app_info import APP_NAME, APP_AUTHOR, LEGACY_APP_NAME, LEGACY_APP_AUTHOR
 from platforms.profiles import default_folder
+from utils.esde import MEDIA_FOLDERS
 
 CONFIG_VERSION = 2
 
@@ -42,9 +43,13 @@ DEFAULTS: Dict[str, Any] = {
             "bios": ""
         },
         "esde": {
-            "media": ""
+            "media": "",
+            # Where ES-DE keeps gamelist.xml files (titles, descriptions, ...)
+            "gamelists": ""
         }
     },
+    # ES-DE media folders to fill from RomM (see utils.esde.MEDIA_TYPES)
+    "esde_media_types": list(MEDIA_FOLDERS),
     # RomM platform slug -> ROM folder name, only where the user changed it
     "platform_folders": {},
     "configured": False
@@ -245,6 +250,26 @@ class AppSettings:
     @esde_media_path.setter
     def esde_media_path(self, value: str):
         self._settings["paths"]["esde"]["media"] = value
+        self.save()
+
+    @property
+    def esde_gamelists_path(self) -> str:
+        return self._settings["paths"]["esde"]["gamelists"]
+
+    @esde_gamelists_path.setter
+    def esde_gamelists_path(self, value: str):
+        self._settings["paths"]["esde"]["gamelists"] = value
+        self.save()
+
+    @property
+    def esde_media_types(self) -> list:
+        """ES-DE media folders to download, in download order"""
+        chosen = set(self._settings.get("esde_media_types", MEDIA_FOLDERS))
+        return [f for f in MEDIA_FOLDERS if f in chosen]
+
+    @esde_media_types.setter
+    def esde_media_types(self, value: list):
+        self._settings["esde_media_types"] = [f for f in MEDIA_FOLDERS if f in set(value)]
         self.save()
 
     # Platform folders
