@@ -7,7 +7,7 @@ games in folders it knows. Users can override the folder per platform.
 
 from typing import Optional
 
-from platforms.esde_systems import ESDE_SYSTEMS, ROMM_SLUG_TO_ESDE
+from platforms.esde_systems import ESDE_EXTENSIONS, ESDE_SYSTEMS, ROMM_SLUG_TO_ESDE
 
 
 def is_esde_system(folder: str) -> bool:
@@ -35,3 +35,8 @@ def default_folder(slug: str, fs_slug: Optional[str] = None) -> str:
         return fs_slug
     # Unknown or custom platform: keep the server's folder name.
     return fs_slug or slug
+
+
+def system_extensions(folder: str) -> set:
+    """File extensions ES-DE accepts for a system folder (lowercase, with dot)."""
+    return set(ESDE_EXTENSIONS.get(folder, "").split())

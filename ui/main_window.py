@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QToolBar, QStatusBar, QLineEdit
 )
 from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QKeySequence
 
 from app_info import APP_NAME
 from config.settings import AppSettings
@@ -16,6 +16,7 @@ from api.romm_client import RomMClient, RomMError
 from ui.settings_dialog import SettingsDialog
 from ui.game_browser import GameBrowser
 from ui.sync_dialog import SyncDialog
+from ui import threads
 
 
 class FetchDataThread(QThread):
@@ -49,6 +50,7 @@ class MainWindow(QMainWindow):
         
         self.platforms = []
         self.collections = []
+        self._load_generation = 0  # ignore results from superseded loads
         
         self.setWindowTitle(APP_NAME)
         self.setMinimumSize(500, 400)
@@ -68,7 +70,8 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu("File")
         
         quit_action = QAction("Quit", self)
-        quit_action.setShortcut("Cmd+Q")
+        quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
     
@@ -163,11 +166,15 @@ class MainWindow(QMainWindow):
         """Load platforms and collections from RomM"""
         self.statusbar.showMessage("Loading...")
         
-        self.fetch_thread = FetchDataThread(self.client)
-        self.fetch_thread.platforms_ready.connect(self._on_platforms_loaded)
-        self.fetch_thread.collections_ready.connect(self._on_collections_loaded)
-        self.fetch_thread.error.connect(self._on_load_error)
-        self.fetch_thread.start()
+        self._load_generation += 1
+        generation = self._load_generation
+        current = lambda: generation == self._load_generation
+
+        thread = FetchDataThread(self.client)
+        thread.platforms_ready.connect(lambda p: current() and self._on_platforms_loaded(p))
+        thread.collections_ready.connect(lambda c: current() and self._on_collections_loaded(c))
+        thread.error.connect(lambda e: current() and self._on_load_error(e))
+        threads.start(thread)
     
     def _on_platforms_loaded(self, platforms: list):
         self.platforms = platforms
@@ -231,4 +238,5 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Clean up when window closes"""
         self.game_browser.cleanup()
+        threads.wait_all(5000)
         event.accept()

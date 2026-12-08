@@ -15,6 +15,7 @@ from config.settings import AppSettings
 from api.romm_client import RomMClient
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
+from ui import threads
 
 
 class ConnectionTestThread(QThread):
@@ -133,7 +134,7 @@ class SettingsDialog(QDialog):
         self.conn_status.setText("Testing…")
         self._test_thread = ConnectionTestThread(url, api_key)
         self._test_thread.finished_test.connect(self._on_test_finished)
-        self._test_thread.start()
+        threads.start(self._test_thread)
 
     def _on_test_finished(self, ok: bool, message: str):
         self.test_btn.setEnabled(True)

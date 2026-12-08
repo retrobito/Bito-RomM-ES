@@ -18,10 +18,11 @@ from config.settings import AppSettings
 from api.romm_client import RomMClient, RomMError
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
+from ui import threads
 
 
 class ConnectionTestThread(QThread):
-    finished = pyqtSignal(bool, str)
+    result = pyqtSignal(bool, str)
     
     def __init__(self, url: str, api_key: str):
         super().__init__()
@@ -32,11 +33,11 @@ class ConnectionTestThread(QThread):
         try:
             client = RomMClient(self.url, self.api_key)
             if client.test_connection():
-                self.finished.emit(True, "Connection successful!")
+                self.result.emit(True, "Connection successful!")
             else:
-                self.finished.emit(False, "Could not connect to server")
+                self.result.emit(False, "Could not connect to server")
         except Exception as e:
-            self.finished.emit(False, str(e))
+            self.result.emit(False, str(e))
 
 
 class WelcomePage(QWizardPage):
@@ -137,8 +138,8 @@ class ConnectionPage(QWizardPage):
         self.test_btn.setEnabled(False)
         self.status_label.setText("Testing...")
         self.test_thread = ConnectionTestThread(url, api_key)
-        self.test_thread.finished.connect(self._on_test_complete)
-        self.test_thread.start()
+        self.test_thread.result.connect(self._on_test_complete)
+        threads.start(self.test_thread)
     
     def _on_test_complete(self, success, message):
         self.test_btn.setEnabled(True)

@@ -45,6 +45,10 @@ def main(folder: Path) -> None:
 
     root = ET.parse(folder / "es_systems.xml").getroot()
     systems = {s.findtext("name"): s.findtext("fullname") for s in root.findall("system")}
+    extensions = {
+        s.findtext("name"): sorted({e.lower() for e in (s.findtext("extension") or "").split()})
+        for s in root.findall("system")
+    }
 
     by_slug = {}
     for name in systems:
@@ -72,6 +76,10 @@ def main(folder: Path) -> None:
             "# RomM slug -> ES-DE folder, only where the two names differ",
             "ROMM_SLUG_TO_ESDE = {"]
     out += [f"    {k!r}: {v!r}," for k, v in sorted(mapping.items())]
+    out += ["}", "",
+            "# ES-DE system folder name -> file extensions it accepts (lowercase)",
+            "ESDE_EXTENSIONS = {"]
+    out += [f"    {k!r}: {' '.join(v)!r}," for k, v in sorted(extensions.items())]
     out += ["}", ""]
     print("\n".join(out))
 

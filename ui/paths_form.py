@@ -139,12 +139,24 @@ class PathsForm(QWidget):
         if pcsx2["detected"]:
             found.append("PCSX2")
             self._fill_if_empty("pcsx2_saves", pcsx2.get("saves", ""))
+            self._fill_if_empty("pcsx2_bios", pcsx2.get("bios", ""))
         else:
             missing.append("PCSX2")
 
+        warnings = []
         esde = detected["esde"]
         if esde["detected"]:
             found.append("ES-DE")
+            if esde.get("roms") and not esde.get("roms_available"):
+                warnings.append(
+                    f"ES-DE's ROMs folder ({esde['roms']}) isn't available. If it's on "
+                    "an external drive, connect it before downloading.")
+            if esde.get("media") and esde.get("media") == esde.get("roms"):
+                warnings.append(
+                    "ES-DE's \"Game media directory\" setting is your ROMs folder, so "
+                    "ES-DE looks for artwork in roms/<system>/covers. If your artwork is "
+                    "somewhere else (usually ~/ES-DE/downloaded_media), change that "
+                    "setting in ES-DE under Other Settings, then click Detect Folders again.")
             self._fill_if_empty("roms", esde.get("roms", ""))
             self._fill_if_empty("esde_media", esde.get("media", ""))
         else:
@@ -156,7 +168,7 @@ class PathsForm(QWidget):
         if missing:
             parts.append("Not found: " + ", ".join(missing) +
                          ". Choose those folders yourself if you use them.")
-        self.status_label.setText(" ".join(parts))
+        self.status_label.setText(" ".join(parts + warnings))
 
     def validate(self) -> Optional[str]:
         """Error message if a required folder is missing, else None"""
