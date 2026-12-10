@@ -5,8 +5,9 @@ cd "$(dirname "$0")"
 
 APP_NAME="BitoRomMES"
 BUNDLE_ID="io.github.retrobito.bito-romm-es"
+VERSION="$(python3 -c 'import app_info; print(app_info.APP_VERSION)')"
 
-echo "🔨 Building $APP_NAME..."
+echo "🔨 Building $APP_NAME $VERSION..."
 
 if ! command -v python3 &> /dev/null; then
     echo "❌ Python 3 is required but not installed."
@@ -56,5 +57,23 @@ PLIST="dist/$APP_NAME.app/Contents/Info.plist"
 plutil -remove CFBundleLocalizations "$PLIST" 2> /dev/null || true
 plutil -insert CFBundleLocalizations -json '["en", "es"]' "$PLIST"
 
+# The version shown in Finder's Get Info and About
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
+plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
+
+# Disk image for GitHub Releases: the app plus a link to Applications, so it
+# can be dragged across
+echo "💿 Making the disk image..."
+DMG="dist/$APP_NAME-$VERSION.dmg"
+STAGE="build/dmg"
+rm -rf "$STAGE" "$DMG"
+mkdir -p "$STAGE"
+ditto "dist/$APP_NAME.app" "$STAGE/$APP_NAME.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" \
+    -fs HFS+ -format UDZO -ov "$DMG"
+rm -rf "$STAGE"
+
 echo "✅ Build complete!"
 echo "📍 App location: dist/$APP_NAME.app"
+echo "📍 Disk image: $DMG"
