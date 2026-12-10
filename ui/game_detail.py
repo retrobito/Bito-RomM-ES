@@ -18,6 +18,9 @@ from ui.downloads_panel import job_status_text
 from ui.theme import theme
 from ui.widgets import StatusText
 
+# The cover box in the drawer, 2:3 (width:height); covers fit inside it uncropped
+COVER_W, COVER_H = 116, 174
+
 
 class CoverThread(QThread):
     """Thread for fetching cover"""
@@ -68,7 +71,7 @@ class GameDetailWidget(QFrame):
         
         self.cover_label = QLabel()
         self.cover_label.setObjectName("DetailCover")
-        self.cover_label.setFixedSize(129, 172)
+        self.cover_label.setFixedSize(COVER_W, COVER_H)
         self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.cover_label)
         
@@ -259,7 +262,7 @@ class GameDetailWidget(QFrame):
         if not image.isNull():
             ratio = self.devicePixelRatioF()
             pixmap = QPixmap.fromImage(image.scaled(
-                round(129 * ratio), round(172 * ratio),
+                round(COVER_W * ratio), round(COVER_H * ratio),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation))
             pixmap.setDevicePixelRatio(ratio)

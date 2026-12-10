@@ -186,26 +186,15 @@ class CoverView(QWidget):
     # Painting
 
     def _scaled(self, ratio: float) -> Optional[QPixmap]:
-        """The cover filling this widget (cropped a little if its shape differs)"""
+        """The whole cover, scaled to fit inside this widget without cropping"""
         if self._image is None or self._image.isNull():
             return None
         key = (self.width(), self.height(), ratio)
         if self._cache is not None and self._cache_key == key:
             return self._cache
         target_w, target_h = round(self.width() * ratio), round(self.height() * ratio)
-        img_ratio = self._image.width() / max(1, self._image.height())
-        box_ratio = target_w / max(1, target_h)
-        # Close to the box's shape: fill it. Very different (e.g. landscape box
-        # art): show it whole rather than crop away most of it.
-        fill = 0.72 <= img_ratio / box_ratio <= 1.38
-        mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if fill
-                else Qt.AspectRatioMode.KeepAspectRatio)
-        scaled = self._image.scaled(target_w, target_h, mode,
+        scaled = self._image.scaled(target_w, target_h, Qt.AspectRatioMode.KeepAspectRatio,
                                     Qt.TransformationMode.SmoothTransformation)
-        if fill:
-            x = (scaled.width() - target_w) // 2
-            y = (scaled.height() - target_h) // 2
-            scaled = scaled.copy(x, y, target_w, target_h)
         pixmap = QPixmap.fromImage(scaled)
         pixmap.setDevicePixelRatio(ratio)
         self._cache, self._cache_key = pixmap, key
@@ -283,7 +272,7 @@ class GameCard(QWidget):
     download_requested = pyqtSignal(dict)
 
     MIN_WIDTH = 160
-    COVER_RATIO = 4 / 3  # cover height / width
+    COVER_RATIO = 3 / 2  # cover height / width (2:3 width:height)
     TEXT_HEIGHT = 50
 
     def __init__(self, rom: dict, settings: AppSettings, is_downloaded: bool = False):
