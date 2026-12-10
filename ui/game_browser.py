@@ -491,7 +491,7 @@ class GameBrowser(QWidget):
         header.setSpacing(0)
         title_row = QHBoxLayout()
         title_row.setSpacing(2)
-        self.title_label = ElidedLabel("All Games")
+        self.title_label = ElidedLabel("")
         self.title_label.setProperty("role", "platform-title")
         title_row.addWidget(self.title_label, 1)
 
@@ -744,14 +744,6 @@ class GameBrowser(QWidget):
             self.client,
             collection_id=collection.get("id")
         ))
-    
-    def load_all_games(self):
-        """Load all games"""
-        self.title_label.set_full_text("All Games")
-        self.count_label.setText("LOADING…")
-        self._hide_detail()
-        
-        self._fetch(FetchRomsThread(self.client))
     
     def search_games(self, query: str):
         """Search for games"""
