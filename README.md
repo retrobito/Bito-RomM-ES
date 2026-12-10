@@ -4,11 +4,17 @@
 
 ## Overview
 
-BitoRomMES is a desktop app that connects to your own [RomM](https://github.com/rommapp/romm) server and downloads games, BIOS files, artwork and game details straight into the folders [ES-DE](https://es-de.org) uses. It's for people who keep their full library in RomM but only want a handful of games on the computers they play on.
+BitoRomMES is a desktop app that connects to your own [RomM](https://github.com/rommapp/romm) server and lets you browse you r library, download games, BIOS files, artwork and game details straight into the folders [ES-DE](https://es-de.org) uses.
 
-I built it because I use RomM and love it, but I also have a few Macs and a Linux machine that I use for emulation with ES-DE as my frontend, and I don't want my entire library there. Just a few games for the family to play. I add one or two games from my RomM library every few weeks, so it's not overwhelming for the kids.
+It's for people who keep their full library in RomM but only want a handful of games on the computers they play on.
+
+I built it because I use RomM and love it, but I also have a few Macs and a Linux machine that I use for emulation with ES-DE as my frontend, and I don't want my entire library in those machines. I just want a few games for the family to play. I add one or two games from my RomM library every few weeks, so it's not overwhelming for the kids.
 
 Getting those games onto each machine was a pain. I either had to download from RomM into my Downloads folder and then move the file into the right roms folder by hand, or connect to my server and copy files through Finder. So I built this to browse and download easily, with no messing around.
+
+It's not a front end and it doesn't include any emulators.
+
+It just lets you browse your RomM library and click a button to download a game, a collection of games, or bios into the correct folders ES-DE uses.
 
 ![BitoRomMES showing the Game Boy Advance platform](assets/screenshots/EN-01-bitorommes-platforms.png)
 
@@ -26,7 +32,7 @@ Getting those games onto each machine was a pain. I either had to download from 
 - Finds your ES-DE, RetroArch, PCSX2, ARMSX2 and Dolphin folders and fills them in for you to confirm.
 - A download queue that you can cancel or retry.
 - Light and dark themes.
-- English and Spanish (Mexico).
+- English and Spanish.
 - **macOS only for now.** Linux and Windows versions are planned.
 
 ## Installation
@@ -37,16 +43,10 @@ You can either download the dmg or build it from source.
 
 1. Download the dmg and double-click it.
 2. Drag `BitoRomMES` into your Applications folder (optional) or anywhere else.
-3. Open it. macOS will likely block it the first time, because this app isn't signed or notarised by Apple. This is expected for a small open-source project.
-4. Go to **System Settings > Privacy & Security**, scroll down to the message about BitoRomMES being blocked, and click **Open Anyway**. Confirm when asked.
+3. Open it. macOS will likely block it the first time, because this app isn't signed or notarised by Apple.
+4. Go to **System Settings > Privacy & Security**, scroll down to the message about BitoRomMES being blocked, and click **Open Anyway**. Confirm when asked. This might be slightly different depending on which macOS you're on.
 
 You only need to do this once. If you'd rather not run an unsigned app, you can build it yourself from the source code (below).
-
-Advanced: you can instead remove the quarantine flag in Terminal:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/BitoRomMES.app
-```
 
 ### Run from source
 
@@ -75,7 +75,7 @@ To build the app yourself, run `./build.sh`. The app ends up in `dist/BitoRomMES
 - **Platform folders:** check which folder each RomM platform downloads into. The ES-DE name is used by default.
 - **Browse:** pick a platform or collection in the sidebar, or search with ⌘K. Click a game to see its details.
 - **Download:** click the download button on a game's cover, or **Download Game** in its details. Use **Download All** to get every game you don't have yet.
-- **BIOS:** open **BIOS** at the top, click **Select Missing**, then **Download Selected**.
+- **BIOS:** open **BIOS** at the top, click **Select Missing**, then **Download Selected** to download all missing BIOS. Or select the ones you want to download and click **Download Selected** to download just those.
 - **Downloads:** open **Downloads** at the top to follow progress, cancel, or retry failed downloads.
 - **Restart ES-DE** (or update its game lists) to see the new games.
 - You can change any of this later in **Settings**.
