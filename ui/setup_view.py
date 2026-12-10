@@ -27,7 +27,7 @@ class SetupView(QWidget):
         ("Connect to RomM", "Enter your RomM server's address and an API key, then test the connection."),
         ("Choose Folders", "Where should games and BIOS files go? Anything detected "
                            "is filled in; choose the rest yourself."),
-        ("Platform Folders", "Check which folder each RomM platform downloads into."),
+        ("Platform Directory Mapping", "Check which local folder each RomM platform downloads into."),
     ]
 
     def __init__(self, settings: AppSettings, parent=None):
@@ -44,10 +44,10 @@ class SetupView(QWidget):
         outer.setContentsMargins(40, 30, 40, 24)
 
         self.step_label = QLabel()
-        self.step_label.setStyleSheet("color: gray;")
+        self.step_label.setProperty("role", "caption")
         outer.addWidget(self.step_label)
         self.title = QLabel()
-        self.title.setStyleSheet("font-size: 22px; font-weight: bold;")
+        self.title.setProperty("role", "page-title")
         outer.addWidget(self.title)
         self.subtitle = QLabel()
         self.subtitle.setWordWrap(True)
@@ -91,6 +91,7 @@ class SetupView(QWidget):
 
         # 4. Platform folders
         self.platform_table = PlatformFoldersTable()
+        self.paths_form.roms_folder_changed.connect(self.platform_table.set_roms_folder)
         self.platform_table.refresh_requested.connect(self._fetch_platforms)
         self.stack.addWidget(self.platform_table)
 
@@ -111,7 +112,7 @@ class SetupView(QWidget):
         index = max(0, min(index, len(self.STEPS) - 1))
         self.stack.setCurrentIndex(index)
         title, subtitle = self.STEPS[index]
-        self.step_label.setText(f"Step {index + 1} of {len(self.STEPS)}")
+        self.step_label.setText(f"STEP {index + 1} OF {len(self.STEPS)}")
         self.title.setText(title)
         self.subtitle.setText(subtitle)
         self.notice.hide()
@@ -171,7 +172,8 @@ class SetupView(QWidget):
         if tested != self._credentials():
             return  # edited while testing
         self._connected = ok
-        self.conn_status.setText(("✓ " if ok else "✗ ") + message)
+        self.conn_status.set_status(message, "circle-check" if ok else "warning",
+                                    "text" if ok else "accent")
         self._update_next()
 
     def _fetch_platforms(self):

@@ -46,6 +46,7 @@ echo "🏗️  Building macOS app..."
     --windowed \
     --onedir \
     --osx-bundle-identifier "$BUNDLE_ID" \
+    --add-data "assets/fonts:assets/fonts" \
     ${ICON_ARGS[@]+"${ICON_ARGS[@]}"} \
     main.py
 

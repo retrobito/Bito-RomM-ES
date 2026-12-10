@@ -4,9 +4,9 @@ Game detail panel widget
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QProgressBar
+    QFrame, QProgressBar, QToolButton
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize
 from PyQt6.QtGui import QPixmap, QImage
 
 from api.romm_client import RomMClient
@@ -15,6 +15,8 @@ from utils.downloader import Downloader
 from ui import threads
 from ui.download_manager import CANCELLED, DONE, FAILED, RUNNING, DownloadManager
 from ui.downloads_panel import job_status_text
+from ui.theme import theme
+from ui.widgets import StatusText
 
 
 class CoverThread(QThread):
@@ -47,24 +49,19 @@ class GameDetailWidget(QFrame):
         manager.job_changed.connect(self._on_job_changed)
         manager.jobs_added.connect(self._on_jobs_added)
         
-        self.setFrameStyle(QFrame.Shape.Box)
-        self.setStyleSheet("""
-            GameDetailWidget {
-                background: #252525;
-                border-top: 1px solid #3d3d3d;
-            }
-        """)
-        self.setFixedHeight(200)
+        self.setObjectName("GameDetail")
+        self.setFixedHeight(208)
         
         self._setup_ui()
     
     def _setup_ui(self):
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 15, 20, 15)
+        layout.setContentsMargins(32, 18, 24, 18)
+        layout.setSpacing(20)
         
         self.cover_label = QLabel()
-        self.cover_label.setFixedSize(120, 160)
-        self.cover_label.setStyleSheet("background: #1d1d1d; border-radius: 4px;")
+        self.cover_label.setObjectName("DetailCover")
+        self.cover_label.setFixedSize(129, 172)
         self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.cover_label)
         
@@ -72,24 +69,23 @@ class GameDetailWidget(QFrame):
         info_layout.setSpacing(5)
         
         self.title_label = QLabel("Game Title")
-        self.title_label.setStyleSheet("font-size: 18px; font-weight: bold; color: white;")
+        self.title_label.setFont(theme.font(20, 600))
+        self.title_label.setWordWrap(True)
         self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info_layout.addWidget(self.title_label)
         
         self.platform_label = QLabel("Platform")
-        self.platform_label.setStyleSheet("color: #888;")
+        self.platform_label.setProperty("role", "muted")
         self.platform_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info_layout.addWidget(self.platform_label)
         
         self.file_label = QLabel("File: filename.rom | Size: 0 MB")
-        self.file_label.setStyleSheet("color: #666;")
+        self.file_label.setProperty("role", "muted")
         self.file_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info_layout.addWidget(self.file_label)
         
-        self.status_label = QLabel("Not Downloaded")
-        self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("color: #f90;")
-        self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        info_layout.addSpacing(6)
+        self.status_label = StatusText()
         info_layout.addWidget(self.status_label)
         
         info_layout.addStretch()
@@ -98,37 +94,27 @@ class GameDetailWidget(QFrame):
         actions_layout = QVBoxLayout()
         actions_layout.setSpacing(10)
         
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(30, 30)
+        close_btn = QToolButton()
+        close_btn.setIcon(theme.icon("x", "muted"))
+        close_btn.setIconSize(QSize(16, 16))
+        close_btn.setToolTip("Close")
         close_btn.clicked.connect(self.close_requested.emit)
         actions_layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
         
         actions_layout.addStretch()
         
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(200)
+        self.progress_bar.setFixedWidth(220)
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
         actions_layout.addWidget(self.progress_bar)
         
         self.download_btn = QPushButton("Download Game")
-        self.download_btn.setFixedWidth(200)
-        self.download_btn.setStyleSheet("""
-            QPushButton {
-                background: #0066cc;
-                color: white;
-                border: none;
-                padding: 10px;
-                border-radius: 5px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background: #0077ee;
-            }
-            QPushButton:disabled {
-                background: #444;
-            }
-        """)
+        self.download_btn.setFixedWidth(220)
+        self.download_btn.setProperty("accent", True)
+        self.download_btn.setIconSize(QSize(16, 16))
+        self.download_btn.setAutoDefault(False)
+        self.download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.download_btn.clicked.connect(self._on_download_clicked)
         actions_layout.addWidget(self.download_btn)
         
@@ -170,9 +156,16 @@ class GameDetailWidget(QFrame):
         self.client = client
         self.downloader = Downloader(client, self.settings)
 
-    def _set_status(self, text: str, color: str):
-        self.status_label.setText(text)
-        self.status_label.setStyleSheet(f"color: {color};")
+    def _set_status(self, text: str, icon: str = None, role: str = "text"):
+        self.status_label.set_status(text, icon, role)
+
+    def _set_button(self, text: str, icon: str, accent: bool):
+        self.download_btn.setText(f" {text}")
+        self.download_btn.setIcon(theme.icon(icon, "on_accent" if accent else "text"))
+        if self.download_btn.property("accent") != accent:
+            self.download_btn.setProperty("accent", accent)
+            self.download_btn.style().unpolish(self.download_btn)
+            self.download_btn.style().polish(self.download_btn)
 
     # Stages with a measurable size show a percentage; the rest a busy bar
     PERCENT_FORMATS = {"Downloading": "Downloading %p%", "Unpacking": "Unpacking %p%"}
@@ -196,34 +189,40 @@ class GameDetailWidget(QFrame):
         job = self.manager.active_job_for_rom(rom_id)
 
         if job is not None and job.status == RUNNING:
-            self._set_status(job_status_text(job, self.manager), "#2196f3")
+            self._set_status(job_status_text(job, self.manager), "download", "accent")
             self._show_progress(job)
-            self.download_btn.setText("Cancel")
+            self._set_button("Cancel", "x", False)
             self.download_btn.setEnabled(not job.cancel_event.is_set())
             return
         self.progress_bar.hide()
         if job is not None:  # waiting in the queue
-            self._set_status(job_status_text(job, self.manager), "#2196f3")
-            self.download_btn.setText("Remove from Queue")
+            self._set_status(job_status_text(job, self.manager), "clock", "muted")
+            self._set_button("Remove from Queue", "x", False)
             self.download_btn.setEnabled(True)
             return
 
         downloaded = self.downloader.is_rom_downloaded(rom)
-        self.download_btn.setText("Update Artwork & Details" if downloaded else "Download Game")
+        if downloaded:
+            self._set_button("Update Artwork & Details", "image", False)
+        else:
+            self._set_button("Download Game", "download", True)
         self.download_btn.setEnabled(True)
 
         last = self.manager.last_job_for_rom(rom_id)
         if last is not None and last.status == FAILED:
-            self._set_status(f"Error: {last.message}", "#f44336")
+            self._set_status(f"Error: {last.message}", "warning", "accent")
         elif last is not None and last.status == DONE:
-            text = f"✓ {last.message}." + (f" {last.warning}" if last.warning else "")
-            self._set_status(text, "#f90" if last.warning else "#4caf50")
+            text = f"{last.message}." + (f" {last.warning}" if last.warning else "")
+            if last.warning:
+                self._set_status(text, "warning", "accent")
+            else:
+                self._set_status(text, "circle-check")
         elif downloaded:
-            self._set_status("✓ Downloaded", "#4caf50")
+            self._set_status("Downloaded", "circle-check")
         elif last is not None and last.status == CANCELLED:
-            self._set_status("Download cancelled", "#888")
+            self._set_status("Download cancelled", "x", "muted")
         else:
-            self._set_status("Not Downloaded", "#f90")
+            self._set_status("Not downloaded", None, "muted")
 
     def _on_job_changed(self, job):
         if self.current_rom and job.rom_id == self.current_rom.get("id"):
@@ -246,13 +245,13 @@ class GameDetailWidget(QFrame):
         image = QImage()
         image.loadFromData(data)
         if not image.isNull():
-            pixmap = QPixmap.fromImage(image)
-            scaled = pixmap.scaled(
-                120, 160,
+            ratio = self.devicePixelRatioF()
+            pixmap = QPixmap.fromImage(image.scaled(
+                round(129 * ratio), round(172 * ratio),
                 Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            self.cover_label.setPixmap(scaled)
+                Qt.TransformationMode.SmoothTransformation))
+            pixmap.setDevicePixelRatio(ratio)
+            self.cover_label.setPixmap(pixmap)
         else:
             self.cover_label.setText("No Cover")
 

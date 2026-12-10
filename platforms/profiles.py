@@ -5,7 +5,9 @@ ROM folders use ES-DE system names (roms/<system>/), because ES-DE only finds
 games in folders it knows. Users can override the folder per platform.
 """
 
-from typing import Optional
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
 
 from platforms.esde_systems import ESDE_EXTENSIONS, ESDE_SYSTEMS, ROMM_SLUG_TO_ESDE
 
@@ -40,3 +42,63 @@ def default_folder(slug: str, fs_slug: Optional[str] = None) -> str:
 def system_extensions(folder: str) -> set:
     """File extensions ES-DE accepts for a system folder (lowercase, with dot)."""
     return set(ESDE_EXTENSIONS.get(folder, "").split())
+
+
+# macOS and Windows folders ignore capitals ("AmstradCPC" is "amstradcpc");
+# Linux folders don't.
+CASE_INSENSITIVE_FOLDERS = sys.platform in ("darwin", "win32")
+
+
+def folder_key(name: str, case_insensitive: bool = CASE_INSENSITIVE_FOLDERS) -> str:
+    """What makes two folder names the same folder on this system"""
+    return name.casefold() if case_insensitive else name
+
+
+def esde_system_for(folder: str, case_insensitive: bool = CASE_INSENSITIVE_FOLDERS) -> Optional[str]:
+    """Full ES-DE system name for a folder (allowing for capitals where they don't matter)"""
+    if folder in ESDE_SYSTEMS:
+        return ESDE_SYSTEMS[folder]
+    if case_insensitive:
+        lowered = folder.casefold()
+        for name, full in ESDE_SYSTEMS.items():
+            if name.casefold() == lowered:
+                return full
+    return None
+
+
+def local_folders(roms_folder: str) -> List[str]:
+    """Folders directly inside the ROMs folder (none if it isn't available)"""
+    if not roms_folder:
+        return []
+    try:
+        entries = [e for e in Path(roms_folder).iterdir()
+                   if e.is_dir() and not e.name.startswith(".")]
+    except OSError:
+        return []
+    return sorted((e.name for e in entries), key=str.casefold)
+
+
+# Status of one platform's folder, in order of importance
+DUPLICATE, NOT_ESDE, EXISTS, NEW = "duplicate", "not-esde", "exists", "new"
+
+
+def folder_status(folder: str, default: str, existing: set, shared_with: List[str],
+                  case_insensitive: bool = CASE_INSENSITIVE_FOLDERS) -> Dict[str, object]:
+    """
+    How a platform's chosen folder looks: DUPLICATE (another platform uses it
+    too), NOT_ESDE (the user chose a folder ES-DE doesn't know), EXISTS, or NEW
+    (created on the first download).
+
+    existing: folder_key() of every folder in the ROMs folder.
+    shared_with: names of other platforms using the same folder.
+    """
+    exists = folder_key(folder, case_insensitive) in existing
+    system = esde_system_for(folder, case_insensitive)
+    chosen = folder_key(folder, case_insensitive) != folder_key(default, case_insensitive)
+    if shared_with:
+        kind = DUPLICATE
+    elif chosen and system is None:
+        kind = NOT_ESDE
+    else:
+        kind = EXISTS if exists else NEW
+    return {"kind": kind, "exists": exists, "system": system}

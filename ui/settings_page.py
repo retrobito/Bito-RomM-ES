@@ -14,7 +14,7 @@ from config.settings import AppSettings
 from api.romm_client import RomMClient
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
-from ui.widgets import NoticeBar, FIELD_MIN_WIDTH, wide_form, wide_line_edit, section
+from ui.widgets import NoticeBar, StatusText, FIELD_MIN_WIDTH, wide_form, wide_line_edit, section, page_header
 from ui import threads
 
 
@@ -58,8 +58,7 @@ def connection_fields(form: QFormLayout):
     test_row = QHBoxLayout()
     test_btn = QPushButton("Test Connection")
     test_row.addWidget(test_btn)
-    status = QLabel("")
-    status.setWordWrap(True)
+    status = StatusText()
     test_row.addWidget(status, 1)
     form.addRow("", test_row)
     return url_input, api_key_input, test_btn, status
@@ -78,13 +77,10 @@ class SettingsPage(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(32, 20, 32, 20)
+        layout.setSpacing(12)
 
-        header = QHBoxLayout()
-        title = QLabel("Settings")
-        title.setStyleSheet("font-size: 18px; font-weight: bold;")
-        header.addWidget(title)
-        header.addStretch()
+        header = page_header(layout, "Settings")
         cancel_btn = QPushButton("Cancel")
         cancel_btn.clicked.connect(self.closed.emit)
         header.addWidget(cancel_btn)
@@ -92,7 +88,6 @@ class SettingsPage(QWidget):
         save_btn.setDefault(True)
         save_btn.clicked.connect(self._save)
         header.addWidget(save_btn)
-        layout.addLayout(header)
 
         self.notice = NoticeBar()
         layout.addWidget(self.notice)
@@ -120,8 +115,9 @@ class SettingsPage(QWidget):
 
         # Platform folders
         self.platform_table = PlatformFoldersTable()
+        self.paths_form.roms_folder_changed.connect(self.platform_table.set_roms_folder)
         self.platform_table.refresh_requested.connect(self._refresh_platforms)
-        tabs.addTab(self.platform_table, "Platform Folders")
+        tabs.addTab(self.platform_table, "Platform Directory Mapping")
 
         layout.addWidget(tabs, 1)
         self.tabs = tabs
@@ -133,6 +129,7 @@ class SettingsPage(QWidget):
         self.url_input.setText(self.settings.server_url)
         self.api_key_input.setText(self.settings.api_key)
         self.paths_form.load(self.settings)
+        self.platform_table.set_roms_folder(self.settings.roms_folder, rescan=True)
         if platforms:
             self.platform_table.set_platforms(platforms, self.settings.platform_folders)
         else:
@@ -152,13 +149,15 @@ class SettingsPage(QWidget):
 
     def _on_test_finished(self, ok: bool, message: str):
         self.test_btn.setEnabled(True)
-        self.conn_status.setText(("✓ " if ok else "✗ ") + message)
+        self.conn_status.set_status(message, "circle-check" if ok else "warning",
+                                    "text" if ok else "accent")
 
     def _refresh_platforms(self):
         url = self.url_input.text().strip()
         api_key = self.api_key_input.text().strip()
         if not url or not api_key:
-            self.platform_table.status_label.setText("Enter the server URL and API key first")
+            self.platform_table.show_problem(
+                "Enter the server URL and API key in the Connection tab to load the platforms.")
             return
         self.platform_table.fetch(url, api_key, self.settings.platform_folders)
 
