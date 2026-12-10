@@ -43,17 +43,22 @@ def set_item_icon(item, column: Optional[int], icon: Optional[str], role: str = 
 class StatusText(QWidget):
     """A line of status text with an optional icon in front"""
 
+    ICON_SIZE = 16
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
+        # The icon box is one text line tall, so the icon sits centred on
+        # the first line, even when the text wraps
         self.icon = QLabel()
-        self.icon.setFixedSize(16, 16)
+        self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icon.hide()
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
         self.label = QLabel()
         self.label.setWordWrap(True)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.label, 1)
         self._icon = None
@@ -78,7 +83,8 @@ class StatusText(QWidget):
             self.icon.hide()
             return
         name, role = self._icon
-        self.icon.setPixmap(theme.icon(name, role).pixmap(QSize(16, 16), self.devicePixelRatioF()))
+        self.icon.setFixedSize(self.ICON_SIZE, max(self.ICON_SIZE, self.label.fontMetrics().height()))
+        self.icon.setPixmap(theme.icon(name, role).pixmap(QSize(self.ICON_SIZE, self.ICON_SIZE), self.devicePixelRatioF()))
         self.icon.show()
 
 
