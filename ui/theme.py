@@ -279,6 +279,7 @@ QLabel[role="caption"] {{
     color: {t['muted']}; font-size: 11px; font-weight: 600; letter-spacing: 2px;
 }}
 QLabel[role="title"] {{ font-size: 46px; font-weight: 300; }}
+QLabel[role="platform-title"] {{ font-size: 46px; font-weight: 700; }}
 QLabel[role="page-title"] {{ font-size: 30px; font-weight: 300; }}
 QLabel[role="section"] {{ font-size: 17px; font-weight: 600; }}
 QLabel[role="accent"] {{ color: {t['accent']}; }}
