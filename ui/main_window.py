@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
         self.collections = []
         self._load_generation = 0  # ignore results from superseded loads
         self._library_mode = self.PLATFORMS
-        self._selection = None  # ("platform" | "collection" | "all", id) shown in the browser
+        self._selection = None  # ("platform" | "collection", id) shown in the browser
         self._top_spacers = []  # space kept clear of the macOS window buttons
         
         self.setWindowTitle(APP_NAME)
@@ -284,9 +284,6 @@ class MainWindow(QMainWindow):
             self.menuBar().actions()[0].menu().actions()[0], settings_action)
 
         view_menu = self.menuBar().addMenu("View")
-        all_action = QAction("All Games", self)
-        all_action.triggered.connect(self._show_all_games)
-        view_menu.addAction(all_action)
         refresh_action = QAction("Refresh Library", self)
         refresh_action.setShortcut(QKeySequence.StandardKey.Refresh)
         refresh_action.triggered.connect(self._load_data)
@@ -504,10 +501,8 @@ class MainWindow(QMainWindow):
     def _fill_library_list(self):
         self.library_list.clear()
         if self._library_mode == self.PLATFORMS:
-            entries = [("all", None, "All Games", None)]
-            for platform in self.platforms:
-                name = platform.get("name", platform.get("slug", "Unknown"))
-                entries.append(("platform", platform.get("id"), name, platform))
+            entries = [("platform", p.get("id"), p.get("name", p.get("slug", "Unknown")), p)
+                       for p in self.platforms]
         else:
             entries = [("collection", c.get("id"), c.get("name", "Unknown"), c)
                        for c in self.collections]
@@ -526,9 +521,7 @@ class MainWindow(QMainWindow):
         kind, key, data = item.data(Qt.ItemDataRole.UserRole)
         self._selection = (kind, key)
         self.pages.setCurrentWidget(self.game_browser)
-        if kind == "all":
-            self.game_browser.load_all_games()
-        elif kind == "platform":
+        if kind == "platform":
             self.game_browser.load_platform(data)
         else:
             self.game_browser.load_collection(data)
@@ -569,13 +562,6 @@ class MainWindow(QMainWindow):
     def _on_load_error(self, error: str):
         self.notice.show_notice(f"Couldn't load your library: {error}", "error",
                                 actions=[("Try Again", self._load_data)])
-    
-    def _show_all_games(self):
-        self._set_library_mode(self.PLATFORMS)
-        self._selection = ("all", None)
-        self.pages.setCurrentWidget(self.game_browser)
-        self._fill_library_list()
-        self.game_browser.load_all_games()
     
     def _on_search(self):
         query = self.search.edit.text().strip()
