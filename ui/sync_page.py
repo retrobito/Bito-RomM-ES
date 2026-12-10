@@ -10,6 +10,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from api.romm_client import RomMClient
 from config.settings import AppSettings
+from i18n import ntr, tr
 from sync.save_manager import SaveManager, SyncDirection
 from ui.widgets import NoticeBar, page_header
 from ui import threads
@@ -66,29 +67,29 @@ class SyncPage(QWidget):
         layout.setContentsMargins(32, 20, 32, 20)
         layout.setSpacing(12)
 
-        page_header(layout, "Sync Saves")
+        page_header(layout, tr("Sync Saves"))
 
         self.notice = NoticeBar()
         layout.addWidget(self.notice)
 
         platform_layout = QHBoxLayout()
-        platform_layout.addWidget(QLabel("Platform:"))
+        platform_layout.addWidget(QLabel(tr("Platform:")))
         self.platform_combo = QComboBox()
         self.platform_combo.currentIndexChanged.connect(self._on_platform_changed)
         platform_layout.addWidget(self.platform_combo)
-        self.scan_btn = QPushButton("Scan")
+        self.scan_btn = QPushButton(tr("Scan"))
         self.scan_btn.clicked.connect(self._scan_saves)
         platform_layout.addWidget(self.scan_btn)
         platform_layout.addStretch()
         layout.addLayout(platform_layout)
 
-        self.status_label = QLabel("Choose a platform and click Scan.")
+        self.status_label = QLabel(tr("Choose a platform and click Scan."))
         layout.addWidget(self.status_label)
 
         self.table = QTableWidget()
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels(
-            ["Save Name", "On This Mac", "On RomM", "Status"])
+            [tr("Save Name"), tr("On This Mac"), tr("On RomM"), tr("Status")])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.table, 1)
@@ -100,7 +101,7 @@ class SyncPage(QWidget):
         bottom = QHBoxLayout()
         self.summary_label = QLabel("")
         bottom.addWidget(self.summary_label, 1)
-        self.sync_btn = QPushButton("Sync All")
+        self.sync_btn = QPushButton(tr("Sync All"))
         self.sync_btn.clicked.connect(self._sync_all)
         self.sync_btn.setEnabled(False)
         bottom.addWidget(self.sync_btn)
@@ -127,7 +128,7 @@ class SyncPage(QWidget):
         self.table.setRowCount(0)
         self.sync_btn.setEnabled(False)
         self.summary_label.setText("")
-        self.status_label.setText("Choose a platform and click Scan.")
+        self.status_label.setText(tr("Choose a platform and click Scan."))
         self.notice.hide()
 
     def _scan_saves(self):
@@ -137,7 +138,7 @@ class SyncPage(QWidget):
         self._generation += 1
         generation = self._generation
         self.notice.hide()
-        self.status_label.setText("Scanning…")
+        self.status_label.setText(tr("Scanning…"))
         self.table.setRowCount(0)
         self.scan_btn.setEnabled(False)
 
@@ -161,22 +162,22 @@ class SyncPage(QWidget):
             self.table.setItem(i, 2, QTableWidgetItem(remote))
             direction = save.sync_direction
             if direction == SyncDirection.UPLOAD:
-                status = "Upload to RomM"
+                status = tr("Upload to RomM")
                 upload_count += 1
             elif direction == SyncDirection.DOWNLOAD:
-                status = "Download from RomM"
+                status = tr("Download from RomM")
                 download_count += 1
             elif direction == SyncDirection.CONFLICT:
-                status = "Conflict"
+                status = tr("Conflict")
                 conflicts += 1
             else:
-                status = "In sync"
+                status = tr("In sync")
             self.table.setItem(i, 3, QTableWidgetItem(status))
 
-        self.status_label.setText(f"Found {len(saves)} save files.")
-        summary = f"{upload_count} to upload, {download_count} to download"
+        self.status_label.setText(ntr("Found {n} save file.", "Found {n} save files.", len(saves)))
+        summary = tr("{up} to upload, {down} to download", up=upload_count, down=download_count)
         if conflicts:
-            summary += f", {conflicts} conflicts (left alone)"
+            summary += ", " + ntr("{n} conflict (left alone)", "{n} conflicts (left alone)", conflicts)
         self.summary_label.setText(summary)
         self.sync_btn.setEnabled(upload_count > 0 or download_count > 0)
 
@@ -206,15 +207,15 @@ class SyncPage(QWidget):
     def _on_sync_progress(self, current: int, total: int, name: str):
         if total > 0:
             self.progress_bar.setValue(int(current / total * 100))
-        self.status_label.setText(f"Syncing {name}…")
+        self.status_label.setText(tr("Syncing {name}…", name=name))
 
     def _on_sync_complete(self, uploaded: int, downloaded: int, failed: int):
         self.progress_bar.hide()
         self.scan_btn.setEnabled(True)
         self.platform_combo.setEnabled(True)
-        text = f"Sync finished: {uploaded} uploaded, {downloaded} downloaded"
+        text = tr("Sync finished: {up} uploaded, {down} downloaded", up=uploaded, down=downloaded)
         if failed:
-            text += f", {failed} failed"
+            text += ", " + tr("{n} failed", n=failed)
         self.notice.show_notice(text + ".", "warning" if failed else "success")
         self._scan_saves()
         self.notice.show()  # the rescan hides it; keep the result visible

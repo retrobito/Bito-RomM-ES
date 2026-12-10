@@ -161,7 +161,7 @@ class DownloadExtrasTests(unittest.TestCase):
 
         self.assertTrue(result.success, result.error)
         self.assertEqual(result.saved, ["covers", "screenshots", "marquees (logos)",
-                                        "3d boxes", "game details"])
+                                        "3D boxes", "game details"])
         media = self.tmp / "ES-DE" / "downloaded_media" / "atari2600"
         for kind in ("covers", "screenshots", "marquees", "3dboxes"):
             self.assertTrue((media / kind / "Asteroids (USA).png").exists(), kind)

@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 from config.settings import AppSettings
 from detection.emulator_paths import EmulatorDetector
+from i18n import tr
 from utils.esde import MEDIA_TYPES
 from ui.widgets import section as _section, wide_line_edit, align_labels
 
@@ -57,67 +58,69 @@ class PathsForm(QWidget):
             forms.append(_section(*args))
             return forms[-1]
 
-        form = section(layout, "Library", "Where downloaded games and BIOS files go.")
-        form.addRow("ROMs folder:", self._path_row("roms", "Choose your ROMs folder"))
-        form.addRow("", _hint(
+        form = section(layout, tr("Library"), tr("Where downloaded games and BIOS files go."))
+        form.addRow(tr("ROMs folder:"), self._path_row("roms", tr("Choose your ROMs folder")))
+        form.addRow("", _hint(tr(
             "Games go in a subfolder per system, named the way ES-DE expects "
-            "(e.g. roms/gc, roms/ps2)."))
-        form.addRow("BIOS folder:", self._path_row("bios", "Choose your BIOS folder"))
-        form.addRow("", _hint(
+            "(e.g. roms/gc, roms/ps2).")))
+        form.addRow(tr("BIOS folder:"), self._path_row("bios", tr("Choose your BIOS folder")))
+        form.addRow("", _hint(tr(
             "Laid out like RetroArch's System folder. Point RetroArch's System "
-            "directory, and PCSX2's and ARMSX2's BIOS folder, here."))
+            "directory, and PCSX2's and ARMSX2's BIOS folder, here.")))
 
-        form = section(layout, "ES-DE", "Artwork and game details for ES-DE.")
-        form.addRow("Media folder:", self._path_row("esde_media", "Choose ES-DE's media folder"))
-        form.addRow("Gamelists folder:", self._path_row(
-            "esde_gamelists", "Choose ES-DE's gamelists folder"))
-        form.addRow("", _hint(
+        form = section(layout, "ES-DE", tr("Artwork and game details for ES-DE."))
+        form.addRow(tr("Media folder:"), self._path_row("esde_media", tr("Choose ES-DE's media folder")))
+        form.addRow(tr("Gamelists folder:"), self._path_row(
+            "esde_gamelists", tr("Choose ES-DE's gamelists folder")))
+        form.addRow("", _hint(tr(
             "Game titles, descriptions, release dates, etc. from RomM are saved here. "
-            "Usually ~/ES-DE/gamelists."))
+            "Usually ~/ES-DE/gamelists.")))
         media_box = QWidget()
         grid = QGridLayout(media_box)
         grid.setContentsMargins(0, 0, 0, 0)
         self._media_checks = {}
         for i, (folder, label) in enumerate(MEDIA_TYPES):
-            check = QCheckBox(label)
+            check = QCheckBox(tr(label))
             self._media_checks[folder] = check
             grid.addWidget(check, i // 3, i % 3)
-        form.addRow("Download:", media_box)
-        form.addRow("", _hint("Artwork RomM has for each game. Videos and manuals can be large."))
+        form.addRow(tr("Download:"), media_box)
+        form.addRow("", _hint(tr("Artwork RomM has for each game. Videos and manuals can be large.")))
 
         form = section(layout, "RetroArch")
-        form.addRow("Saves folder:", self._path_row("ra_saves", "Choose RetroArch's saves folder"))
+        form.addRow(tr("Saves folder:"), self._path_row("ra_saves", tr("Choose RetroArch's saves folder")))
 
         form = section(layout, "Dolphin")
-        form.addRow("User folder:", self._path_row("dolphin_user", "Choose Dolphin's user folder"))
-        form.addRow("", _hint(
+        form.addRow(tr("User folder:"), self._path_row("dolphin_user", tr("Choose Dolphin's user folder")))
+        form.addRow("", _hint(tr(
             "Needed for the GameCube BIOS: Dolphin loads it from "
             "<user folder>/GC/<region>/IPL.bin. Usually "
-            "~/Library/Application Support/Dolphin."))
-        form.addRow("Saves folder:", self._path_row("dolphin_saves", "Choose Dolphin's saves folder"))
+            "~/Library/Application Support/Dolphin.")))
+        form.addRow(tr("Saves folder:"), self._path_row("dolphin_saves", tr("Choose Dolphin's saves folder")))
 
         form = section(layout, "PCSX2")
-        form.addRow("Extra BIOS folder:", self._path_row(
-            "pcsx2_bios", "Choose a folder for PCSX2's BIOS files"))
-        form.addRow("", _hint(
-            "Usually empty: PS2 BIOS files go in your BIOS folder, so point PCSX2 there. "
-            "Fill this in only if PCSX2 must use another folder; the files are copied there too."))
-        form.addRow("Memory cards:", self._path_row(
-            "pcsx2_saves", "Choose PCSX2's memory card folder"))
+        form.addRow(tr("Extra BIOS folder:"), self._path_row(
+            "pcsx2_bios", tr("Choose a folder for {name}'s BIOS files", name="PCSX2")))
+        form.addRow("", _hint(tr(
+            "Usually empty: PS2 BIOS files go in your BIOS folder, so point {name} there. "
+            "Fill this in only if {name} must use another folder; the files are copied there too.",
+            name="PCSX2")))
+        form.addRow(tr("Memory cards:"), self._path_row(
+            "pcsx2_saves", tr("Choose {name}'s memory card folder", name="PCSX2")))
 
         form = section(layout, "ARMSX2")
-        form.addRow("Extra BIOS folder:", self._path_row(
-            "armsx2_bios", "Choose a folder for ARMSX2's BIOS files"))
-        form.addRow("", _hint(
-            "Usually empty: PS2 BIOS files go in your BIOS folder, so point ARMSX2 there. "
-            "Fill this in only if ARMSX2 must use another folder; the files are copied there too."))
-        form.addRow("Memory cards:", self._path_row(
-            "armsx2_saves", "Choose ARMSX2's memory card folder"))
+        form.addRow(tr("Extra BIOS folder:"), self._path_row(
+            "armsx2_bios", tr("Choose a folder for {name}'s BIOS files", name="ARMSX2")))
+        form.addRow("", _hint(tr(
+            "Usually empty: PS2 BIOS files go in your BIOS folder, so point {name} there. "
+            "Fill this in only if {name} must use another folder; the files are copied there too.",
+            name="ARMSX2")))
+        form.addRow(tr("Memory cards:"), self._path_row(
+            "armsx2_saves", tr("Choose {name}'s memory card folder", name="ARMSX2")))
         layout.addSpacing(8)
         align_labels(forms)
 
-        detect_btn = QPushButton("Detect Folders")
-        detect_btn.setToolTip("Fill empty fields from installed emulators and ES-DE")
+        detect_btn = QPushButton(tr("Detect Folders"))
+        detect_btn.setToolTip(tr("Fill empty fields from installed emulators and ES-DE"))
         detect_btn.clicked.connect(self.auto_detect)
         layout.addWidget(detect_btn)
 
@@ -128,7 +131,7 @@ class PathsForm(QWidget):
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)
         edit = wide_line_edit(QLineEdit())
-        browse = QPushButton("Browse…")
+        browse = QPushButton(tr("Browse…"))
         browse.clicked.connect(lambda: self._browse(edit, title))
         h.addWidget(edit, 1)
         h.addWidget(browse)
@@ -195,22 +198,23 @@ class PathsForm(QWidget):
         for name, info in (("PCSX2", pcsx2), ("ARMSX2", armsx2)):
             theirs = info.get("bios", "") if info["detected"] else ""
             if bios and theirs and not _same_folder(theirs, bios):
-                warnings.append(
-                    f"{name} looks for BIOS files in {theirs}. Change its BIOS folder to "
-                    f"{bios} in {name}'s settings so it finds the PS2 BIOS.")
+                warnings.append(tr(
+                    "{name} looks for BIOS files in {theirs}. Change its BIOS folder to "
+                    "{bios} in {name}'s settings so it finds the PS2 BIOS.",
+                    name=name, theirs=theirs, bios=bios))
         esde = detected["esde"]
         if esde["detected"]:
             found.append("ES-DE")
             if esde.get("roms") and not esde.get("roms_available"):
-                warnings.append(
-                    f"ES-DE's ROMs folder ({esde['roms']}) isn't available. If it's on "
-                    "an external drive, connect it before downloading.")
+                warnings.append(tr(
+                    "ES-DE's ROMs folder ({folder}) isn't available. If it's on "
+                    "an external drive, connect it before downloading.", folder=esde["roms"]))
             if esde.get("media") and esde.get("media") == esde.get("roms"):
-                warnings.append(
+                warnings.append(tr(
                     "ES-DE's \"Game media directory\" setting is your ROMs folder, so "
                     "ES-DE looks for artwork in roms/<system>/covers. If your artwork is "
                     "somewhere else (usually ~/ES-DE/downloaded_media), change that "
-                    "setting in ES-DE under Other Settings, then click Detect Folders again.")
+                    "setting in ES-DE under Other Settings, then click Detect Folders again."))
             self._fill_if_empty("roms", esde.get("roms", ""))
             self._fill_if_empty("esde_media", esde.get("media", ""))
             self._fill_if_empty("esde_gamelists", esde.get("gamelists", ""))
@@ -219,18 +223,18 @@ class PathsForm(QWidget):
 
         parts = []
         if found:
-            parts.append("Found: " + ", ".join(found) + ".")
+            parts.append(tr("Found: {names}.", names=", ".join(found)))
         if missing:
-            parts.append("Not found: " + ", ".join(missing) +
-                         ". Choose those folders yourself if you use them.")
+            parts.append(tr("Not found: {names}. Choose those folders yourself if you use them.",
+                            names=", ".join(missing)))
         self.status_label.setText(" ".join(parts + warnings))
 
     def validate(self) -> Optional[str]:
         """Error message if a required folder is missing, else None"""
         if not self.value("roms"):
-            return "Choose a ROMs folder."
+            return tr("Choose a ROMs folder.")
         if not self.value("bios"):
-            return "Choose a BIOS folder."
+            return tr("Choose a BIOS folder.")
         return None
 
     def load(self, settings: AppSettings):

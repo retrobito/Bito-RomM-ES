@@ -15,6 +15,7 @@ from typing import Dict, Iterable, List, Optional
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from utils.downloader import Downloader
+from i18n import tr
 from ui import threads
 
 QUEUED, RUNNING, DONE, FAILED, CANCELLED, SKIPPED = (
@@ -41,7 +42,7 @@ class Job:
         self.platform = platform      # shown to the user
         self.platform_slug = platform_slug  # BIOS jobs: where the file goes
         self.status = QUEUED
-        self.stage = ""               # e.g. "Downloading", "Unpacking"
+        self.stage = ""               # e.g. "Downloading", "Unpacking" (English; see STAGE_TEXT)
         self.done = 0
         self.total = 0
         self.message = ""             # result or error
@@ -76,7 +77,7 @@ class JobThread(QThread):
         try:
             self.result.emit(*self._run())
         except Exception as e:  # never leave a job stuck as "running"
-            self.result.emit(FAILED, f"Unexpected error: {e}", "")
+            self.result.emit(FAILED, tr("Unexpected error: {error}", error=e), "")
 
     def _run(self):
         job, d = self.job, self.downloader
@@ -86,37 +87,42 @@ class JobThread(QThread):
         if job.kind == BIOS:
             r = d.download_bios(job.item, job.platform_slug, on_progress, cancel)
             if r.cancelled:
-                return CANCELLED, "Cancelled", ""
+                return CANCELLED, tr("Cancelled"), ""
             if not r.success:
-                return FAILED, r.error or "Download failed", ""
+                return FAILED, r.error or tr("Download failed"), ""
             copies = len(r.extra_paths) + 1
-            where = f"{copies} places" if copies > 1 else "the BIOS folder"
-            return DONE, f"Saved to {where}", " ".join(r.warnings)
+            message = (tr("Saved to {n} places", n=copies) if copies > 1
+                       else tr("Saved to the BIOS folder"))
+            return DONE, message, " ".join(r.warnings)
 
         entry = None
         if job.kind == ROM:
             if d.is_rom_downloaded(job.item):
-                return SKIPPED, "Already downloaded", ""
+                return SKIPPED, tr("Already downloaded"), ""
             r = d.download_rom(job.item, on_progress, cancel, self.stage.emit)
             if r.cancelled:
-                return CANCELLED, "Cancelled", ""
+                return CANCELLED, tr("Cancelled"), ""
             if not r.success:
-                return FAILED, r.error or "Download failed", ""
+                return FAILED, r.error or tr("Download failed"), ""
             entry = r.path
 
         extras = d.download_extras(job.item, entry, cancel, self.stage.emit)
         if extras.cancelled:
             # The game itself is kept; only the artwork step was stopped
-            return (DONE, "Downloaded; artwork cancelled", "") if job.kind == ROM \
-                else (CANCELLED, "Cancelled", "")
+            return (DONE, tr("Downloaded; artwork cancelled"), "") if job.kind == ROM \
+                else (CANCELLED, tr("Cancelled"), "")
         warnings = list(extras.warnings)
         if not extras.success:
             if job.kind == EXTRAS:
-                return FAILED, extras.error or "Couldn't update", ""
-            warnings.insert(0, extras.error or "Artwork and details weren't saved")
-        saved = ", ".join(extras.saved) if extras.saved else "no artwork"
-        prefix = "Downloaded with " if job.kind == ROM else "Saved "
-        return DONE, prefix + saved, " ".join(warnings)
+                return FAILED, extras.error or tr("Couldn't update"), ""
+            warnings.insert(0, extras.error or tr("Artwork and details weren't saved"))
+        saved = ", ".join(extras.saved)
+        if job.kind == ROM:
+            message = (tr("Downloaded with {what}", what=saved) if saved
+                       else tr("Downloaded without artwork"))
+        else:
+            message = tr("Saved {what}", what=saved) if saved else tr("Nothing was saved")
+        return DONE, message, " ".join(warnings)
 
 
 class DownloadManager(QObject):
@@ -159,7 +165,7 @@ class DownloadManager(QObject):
                 continue  # already queued or running
             active.add(rom.get("id"))
             added.append(Job(EXTRAS if artwork_only else ROM, rom,
-                             rom.get("name") or rom.get("fs_name") or "Unknown",
+                             rom.get("name") or rom.get("fs_name") or tr("Unknown"),
                              rom.get("platform_display_name") or rom.get("platform_slug") or ""))
         return self._add(added)
 
@@ -186,7 +192,7 @@ class DownloadManager(QObject):
 
     def cancel(self, job: Job):
         if job.status == QUEUED:
-            self._finish(job, CANCELLED, "Cancelled", "")
+            self._finish(job, CANCELLED, tr("Cancelled"), "")
         elif job.status == RUNNING:
             job.cancel_event.set()
             job.stage = "Cancelling"

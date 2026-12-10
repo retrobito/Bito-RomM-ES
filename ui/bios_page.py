@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
+from i18n import N_, ntr, tr
 from utils.downloader import Downloader, FolderUnavailable, require_folder
 from ui import threads
 from ui.theme import theme
@@ -29,12 +30,12 @@ from ui.widgets import (
 COL_NAME, COL_SIZE, COL_STATUS, COL_DEST = range(4)
 ROLE_DATA = Qt.ItemDataRole.UserRole
 
-# status -> (text, icon, icon colour role, text colour)
+# status -> (text, through tr(); icon, icon colour role, text colour)
 STATUS_TEXT = {
-    "installed": ("Installed", "circle-check", "text", None),
-    "partial": ("Partly installed", "warning", "muted", None),
-    "missing": ("Not installed", None, "text", None),
-    "unavailable": ("Can't place", "warning", "accent", ERROR_COLOR),
+    "installed": (N_("Installed"), "circle-check", "text", None),
+    "partial": (N_("Partly installed"), "warning", "muted", None),
+    "missing": (N_("Not installed"), None, "text", None),
+    "unavailable": (N_("Can't place"), "warning", "accent", ERROR_COLOR),
 }
 
 
@@ -65,13 +66,14 @@ class BiosPage(QWidget):
         self._file_items: Dict[int, QTreeWidgetItem] = {}  # firmware id -> item
         self._loaded = False
         self._generation = 0
+        self._folder_warning = False  # the notice is showing the BIOS folder problem
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 20, 32, 20)
         layout.setSpacing(12)
 
-        header = page_header(layout, "BIOS Files")
-        self.refresh_btn = QPushButton("Refresh")
+        header = page_header(layout, tr("BIOS Files"))
+        self.refresh_btn = QPushButton(tr("Refresh"))
         self.refresh_btn.setIcon(theme.icon("refresh"))
         self.refresh_btn.clicked.connect(self.reload)
         header.addWidget(self.refresh_btn)
@@ -86,7 +88,7 @@ class BiosPage(QWidget):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["File", "Size", "Status", "Goes to"])
+        self.tree.setHeaderLabels([tr("File"), tr("Size"), tr("Status"), tr("Goes to")])
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setUniformRowHeights(True)
@@ -101,11 +103,11 @@ class BiosPage(QWidget):
         row = QHBoxLayout()
         self.status_label = QLabel("")
         row.addWidget(self.status_label, 1)
-        self.select_missing_btn = QPushButton("Select Missing")
+        self.select_missing_btn = QPushButton(tr("Select Missing"))
         self.select_missing_btn.clicked.connect(self._select_missing)
-        self.select_none_btn = QPushButton("Select None")
+        self.select_none_btn = QPushButton(tr("Select None"))
         self.select_none_btn.clicked.connect(self.tree.clearSelection)
-        self.download_btn = QPushButton("Download Selected")
+        self.download_btn = QPushButton(tr("Download Selected"))
         self.download_btn.setDefault(True)
         self.download_btn.clicked.connect(self._download_selected)
         for b in (self.select_missing_btn, self.select_none_btn, self.download_btn):
@@ -139,7 +141,7 @@ class BiosPage(QWidget):
         self._loaded = True
         self._generation += 1
         generation = self._generation
-        self.status_label.setText("Loading BIOS files from RomM…")
+        self.status_label.setText(tr("Loading BIOS files from RomM…"))
         self.refresh_btn.setEnabled(False)
         thread = FetchFirmwareThread(self.client)
         thread.loaded.connect(
@@ -151,27 +153,30 @@ class BiosPage(QWidget):
     def _on_failed(self, error: str):
         self.refresh_btn.setEnabled(True)
         self.status_label.setText("")
-        self.notice.show_notice(f"Couldn't load BIOS files from RomM: {error}", "error",
-                                actions=[("Try Again", self.reload)])
+        self._folder_warning = False
+        self.notice.show_notice(tr("Couldn't load BIOS files from RomM: {error}", error=error),
+                                "error", actions=[(tr("Try Again"), self.reload)])
 
     def _update_info(self):
         folder = self.settings.bios_folder
         self.info.setText(
-            f"<b>BIOS folder:</b> {folder or 'not set'}<br>"
-            "Each file goes in the subfolder its emulator expects. PS2 files are also "
-            "copied to PCSX2's and ARMSX2's BIOS folders, and GameCube files to Dolphin, "
-            "when those folders are set in Settings.")
+            tr("<b>BIOS folder:</b> {folder}", folder=folder or tr("not set")) + "<br>" +
+            tr("Each file goes in the subfolder its emulator expects. PS2 files are also "
+               "copied to PCSX2's and ARMSX2's BIOS folders, and GameCube files to Dolphin, "
+               "when those folders are set in Settings."))
         try:
-            require_folder(folder, "BIOS folder")
-            if self.notice.isVisible() and "BIOS folder" in self.notice.label.text():
+            require_folder(folder, tr("BIOS folder"))
+            if self._folder_warning:
+                self._folder_warning = False
                 self.notice.hide()
         except FolderUnavailable as e:
+            self._folder_warning = True
             self.notice.show_notice(str(e), "warning", dismiss=None)
 
     @staticmethod
     def _platform_name(platform: dict) -> str:
         return (platform.get("display_name") or platform.get("custom_name") or
-                platform.get("name") or platform.get("slug") or "Unknown")
+                platform.get("name") or platform.get("slug") or tr("Unknown"))
 
     def _on_loaded(self, firmware: list, platforms: list):
         self.refresh_btn.setEnabled(True)
@@ -217,7 +222,8 @@ class BiosPage(QWidget):
 
             plan = self.downloader.bios_plan(firmware, slug)
             warnings = plan.warnings + [
-                f"{d.label}: its folder ({d.root}) isn't available, so it won't be copied there."
+                tr("{name}: its folder ({folder}) isn't available, so it won't be copied there.",
+                   name=d.label, folder=d.root)
                 for d in plan.destinations if not d.root.is_dir()]
             item.setText(COL_DEST, ", ".join(d.label for d in plan.destinations) or "—")
             set_item_icon(item, COL_DEST, "warning" if warnings else None, "accent")
@@ -228,13 +234,13 @@ class BiosPage(QWidget):
             if job is not None and not job.finished:
                 self._show_job(item, job)
             elif job is not None and job.status == FAILED:
-                item.setText(COL_STATUS, f"Failed: {job.message}")
+                item.setText(COL_STATUS, tr("Failed: {error}", error=job.message))
                 set_item_icon(item, COL_STATUS, "warning", "accent")
                 set_text_color(item, COL_STATUS, ERROR_COLOR)
                 item.setToolTip(COL_STATUS, job.message)
             else:
                 text, icon, icon_role, color = STATUS_TEXT[status]
-                item.setText(COL_STATUS, text)
+                item.setText(COL_STATUS, tr(text))
                 set_item_icon(item, COL_STATUS, icon, icon_role)
                 set_text_color(item, COL_STATUS, color)
                 item.setToolTip(COL_STATUS, job.warning if job is not None else "")
@@ -245,12 +251,15 @@ class BiosPage(QWidget):
             statuses = [parent.child(j).data(COL_STATUS, ROLE_DATA)
                         for j in range(parent.childCount())]
             done = statuses.count("installed")
-            parent.setText(COL_STATUS, f"{done} of {len(statuses)} installed")
+            parent.setText(COL_STATUS, tr("{done} of {total} installed",
+                                          done=done, total=len(statuses)))
             set_item_icon(parent, COL_STATUS, "circle-check" if done == len(statuses) else None)
 
         if self._file_items:
             self.status_label.setText(
-                f"{len(self._file_items)} BIOS files on RomM · {installed} installed")
+                ntr("{n} BIOS file on RomM · {installed} installed",
+                    "{n} BIOS files on RomM · {installed} installed",
+                    len(self._file_items), installed=installed))
         self._update_buttons()
 
     def _job_for(self, firmware: dict) -> Optional[Job]:
@@ -292,7 +301,8 @@ class BiosPage(QWidget):
 
     def _update_buttons(self):
         count = len(self._selected_files())
-        self.download_btn.setText(f"Download Selected ({count})" if count else "Download Selected")
+        self.download_btn.setText(tr("Download Selected ({n})", n=count) if count
+                                  else tr("Download Selected"))
         self.download_btn.setEnabled(bool(count))
         has_files = bool(self._file_items)
         self.select_missing_btn.setEnabled(has_files)
@@ -300,8 +310,9 @@ class BiosPage(QWidget):
 
     def _download_selected(self):
         try:
-            require_folder(self.settings.bios_folder, "BIOS folder")
+            require_folder(self.settings.bios_folder, tr("BIOS folder"))
         except FolderUnavailable as e:
+            self._folder_warning = False
             self.notice.show_notice(str(e), "error")
             return
         items = []
@@ -311,6 +322,7 @@ class BiosPage(QWidget):
         added = self.manager.enqueue_bios(items)
         self.tree.clearSelection()
         if added:
+            self._folder_warning = False
             self.notice.show_notice(
-                f"Downloading {added} BIOS file{'s' if added != 1 else ''}. "
-                "Progress is shown here and in Downloads.", "info")
+                ntr("Downloading {n} BIOS file.", "Downloading {n} BIOS files.", added) + " " +
+                tr("Progress is shown here and in Downloads."), "info")

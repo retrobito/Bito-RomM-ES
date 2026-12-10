@@ -10,6 +10,8 @@ from urllib.parse import quote
 
 import requests
 
+from i18n import tr
+
 # (connect, read) in seconds. The read timeout is the longest gap between
 # bytes, not the total download time.
 TIMEOUT = (10, 60)
@@ -60,23 +62,23 @@ class RomMClient:
                 return response.json()
             return None
         except requests.exceptions.ConnectionError:
-            raise RomMError(f"Cannot connect to server: {self.server_url}")
+            raise RomMError(tr("Cannot connect to server: {url}", url=self.server_url))
         except requests.exceptions.Timeout:
-            raise RomMError(f"The server took too long to respond: {self.server_url}")
+            raise RomMError(tr("The server took too long to respond: {url}", url=self.server_url))
         except requests.exceptions.HTTPError as e:
             raise RomMError(self._http_error_message(e.response, endpoint))
         except requests.exceptions.RequestException as e:
-            raise RomMError(f"Request failed: {str(e)}")
+            raise RomMError(tr("Request failed: {error}", error=e))
 
     @staticmethod
     def _http_error_message(response, what: str) -> str:
         if response.status_code == 401:
-            return "Invalid API key"
+            return tr("Invalid API key")
         if response.status_code == 403:
-            return "This API key isn't allowed to do that"
+            return tr("This API key isn't allowed to do that")
         if response.status_code == 404:
-            return f"Not found on the server: {what}"
-        return f"HTTP Error: {response.status_code}"
+            return tr("Not found on the server: {what}", what=what)
+        return tr("HTTP error: {code}", code=response.status_code)
 
     def _extract_items(self, response: Any) -> List[Dict[str, Any]]:
         """Extract items from paginated response"""
@@ -111,7 +113,7 @@ class RomMClient:
                 with open(part, "wb") as f:
                     for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
                         if cancel is not None and cancel.is_set():
-                            raise DownloadCancelled("Download cancelled")
+                            raise DownloadCancelled(tr("Download cancelled"))
                         if chunk:
                             f.write(chunk)
                             downloaded += len(chunk)
@@ -124,23 +126,23 @@ class RomMClient:
                     f.flush()
                     os.fsync(f.fileno())
             if total and not encoded and downloaded != total:
-                raise RomMError(
-                    f"Download incomplete: got {downloaded:,} of {total:,} bytes"
-                )
+                raise RomMError(tr("Download incomplete: got {done:,} of {total:,} bytes",
+                                   done=downloaded, total=total))
             os.replace(part, destination)
             return destination
         except RomMError:
             raise
         except requests.exceptions.HTTPError as e:
-            raise RomMError(f"Download failed: {self._http_error_message(e.response, url)}")
+            raise RomMError(tr("Download failed: {error}",
+                                error=self._http_error_message(e.response, url)))
         except requests.exceptions.Timeout:
-            raise RomMError("Download failed: the server stopped responding")
+            raise RomMError(tr("Download failed: the server stopped responding"))
         except requests.exceptions.ConnectionError:
-            raise RomMError(f"Download failed: lost connection to {self.server_url}")
+            raise RomMError(tr("Download failed: lost connection to {url}", url=self.server_url))
         except OSError as e:
-            raise RomMError(f"Couldn't write {destination}: {e.strerror or e}")
+            raise RomMError(tr("Couldn't write {path}: {error}", path=destination, error=e.strerror or e))
         except Exception as e:
-            raise RomMError(f"Download failed: {e}")
+            raise RomMError(tr("Download failed: {error}", error=e))
         finally:
             if part.exists():
                 part.unlink()
@@ -255,7 +257,7 @@ class RomMClient:
         rom_id = rom.get("id")
         file_name = rom.get("fs_name")
         if not rom_id or not file_name:
-            raise RomMError("ROM missing id or filename")
+            raise RomMError(tr("RomM didn't send an id or file name for this game"))
         url = f"{self.server_url}/api/roms/{rom_id}/content/{quote(file_name)}"
         return self._download(url, destination, progress_callback, cancel, stage_callback)
 
@@ -287,7 +289,7 @@ class RomMClient:
         firmware_id = firmware.get("id")
         file_name = firmware.get("file_name")
         if not firmware_id or not file_name:
-            raise RomMError("Firmware missing id or file name")
+            raise RomMError(tr("RomM didn't send an id or file name for this BIOS file"))
         url = f"{self.server_url}/api/firmware/{firmware_id}/content/{quote(file_name)}"
         return self._download(url, destination, progress_callback, cancel)
 
@@ -318,4 +320,4 @@ class RomMClient:
                 response.raise_for_status()
                 return response.json()
         except Exception as e:
-            raise RomMError(f"Save upload failed: {str(e)}")
+            raise RomMError(tr("Save upload failed: {error}", error=e))

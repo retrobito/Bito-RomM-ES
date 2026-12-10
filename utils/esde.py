@@ -22,19 +22,21 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-# ES-DE media folder -> label shown to the user. Order is the download order.
+from i18n import N_
+
+# ES-DE media folder -> label shown to the user (through tr()). Order is the download order.
 MEDIA_TYPES: List[Tuple[str, str]] = [
-    ("covers", "Covers"),
-    ("screenshots", "Screenshots"),
-    ("titlescreens", "Title screens"),
-    ("marquees", "Marquees (logos)"),
-    ("3dboxes", "3D boxes"),
-    ("backcovers", "Back covers"),
-    ("fanart", "Fan art"),
-    ("physicalmedia", "Physical media"),
-    ("miximages", "Mix images"),
-    ("videos", "Videos"),
-    ("manuals", "Manuals"),
+    ("covers", N_("Covers")),
+    ("screenshots", N_("Screenshots")),
+    ("titlescreens", N_("Title screens")),
+    ("marquees", N_("Marquees (logos)")),
+    ("3dboxes", N_("3D boxes")),
+    ("backcovers", N_("Back covers")),
+    ("fanart", N_("Fan art")),
+    ("physicalmedia", N_("Physical media")),
+    ("miximages", N_("Mix images")),
+    ("videos", N_("Videos")),
+    ("manuals", N_("Manuals")),
 ]
 MEDIA_FOLDERS = [folder for folder, _ in MEDIA_TYPES]
 # Files ES-DE reads as images; when saving one, the others are removed so

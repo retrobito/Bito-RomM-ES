@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 
 from app_info import APP_NAME
 from config.settings import AppSettings
+from i18n import N_, tr
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
 from ui.settings_page import ConnectionTestThread, connection_fields
@@ -22,12 +23,15 @@ class SetupView(QWidget):
 
     completed = pyqtSignal()
 
+    # (title, subtitle), through tr(); {app} is the app's name
     STEPS = [
-        (f"Welcome to {APP_NAME}", "A few steps to get you set up."),
-        ("Connect to RomM", "Enter your RomM server's address and an API key, then test the connection."),
-        ("Choose Folders", "Where should games and BIOS files go? Anything detected "
-                           "is filled in; choose the rest yourself."),
-        ("Platform Directory Mapping", "Check which local folder each RomM platform downloads into."),
+        (N_("Welcome to {app}"), N_("A few steps to get you set up.")),
+        (N_("Connect to RomM"),
+         N_("Enter your RomM server's address and an API key, then test the connection.")),
+        (N_("Choose Folders"), N_("Where should games and BIOS files go? Anything detected "
+                                  "is filled in; choose the rest yourself.")),
+        (N_("Platform Directory Mapping"),
+         N_("Check which local folder each RomM platform downloads into.")),
     ]
 
     def __init__(self, settings: AppSettings, parent=None):
@@ -60,13 +64,12 @@ class SetupView(QWidget):
         outer.addWidget(self.stack, 1)
 
         # 1. Welcome
-        welcome = QLabel(
-            f"{APP_NAME} lets you:\n\n"
+        welcome = QLabel(tr(
+            "{app} lets you:\n\n"
             "• Browse your RomM library\n"
             "• Download games into the right ES-DE folders\n"
             "• Download BIOS files for your emulators\n"
-            "• Download artwork and game details for ES-DE\n"
-        )
+            "• Download artwork and game details for ES-DE\n", app=APP_NAME))
         welcome.setWordWrap(True)
         welcome.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.stack.addWidget(welcome)
@@ -96,11 +99,11 @@ class SetupView(QWidget):
         self.stack.addWidget(self.platform_table)
 
         buttons = QHBoxLayout()
-        self.back_btn = QPushButton("Back")
+        self.back_btn = QPushButton(tr("Back"))
         self.back_btn.clicked.connect(lambda: self._go(self.stack.currentIndex() - 1))
         buttons.addWidget(self.back_btn)
         buttons.addStretch()
-        self.next_btn = QPushButton("Continue")
+        self.next_btn = QPushButton(tr("Continue"))
         self.next_btn.setDefault(True)
         self.next_btn.clicked.connect(self._next)
         buttons.addWidget(self.next_btn)
@@ -112,13 +115,13 @@ class SetupView(QWidget):
         index = max(0, min(index, len(self.STEPS) - 1))
         self.stack.setCurrentIndex(index)
         title, subtitle = self.STEPS[index]
-        self.step_label.setText(f"STEP {index + 1} OF {len(self.STEPS)}")
-        self.title.setText(title)
-        self.subtitle.setText(subtitle)
+        self.step_label.setText(tr("STEP {n} OF {total}", n=index + 1, total=len(self.STEPS)))
+        self.title.setText(tr(title, app=APP_NAME))
+        self.subtitle.setText(tr(subtitle))
         self.notice.hide()
         self.back_btn.setVisible(index > 0)
         last = index == len(self.STEPS) - 1
-        self.next_btn.setText("Start Using " + APP_NAME if last else "Continue")
+        self.next_btn.setText(tr("Start Using {app}", app=APP_NAME) if last else tr("Continue"))
 
         if index == 2 and not self._paths_loaded:
             self._paths_loaded = True
@@ -158,10 +161,10 @@ class SetupView(QWidget):
     def _test_connection(self):
         url, api_key = self._credentials()
         if not url or not api_key:
-            self.conn_status.setText("Enter the server URL and API key")
+            self.conn_status.setText(tr("Enter the server URL and API key"))
             return
         self.test_btn.setEnabled(False)
-        self.conn_status.setText("Testing…")
+        self.conn_status.setText(tr("Testing…"))
         thread = ConnectionTestThread(url, api_key)
         thread.finished_test.connect(
             lambda ok, msg, tested=(url, api_key): self._on_test_finished(ok, msg, tested))

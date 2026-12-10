@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 
 from api.romm_client import RomMClient
+from i18n import tr
 from platforms.profiles import (
     DUPLICATE, EXISTS, NOT_ESDE, default_folder, folder_key, folder_status, local_folders,
 )
@@ -65,11 +66,10 @@ class PlatformFoldersTable(QWidget):
         layout.setContentsMargins(0, 16, 0, 0)
         layout.setSpacing(10)
 
-        info = QLabel(
+        info = QLabel(tr(
             "Each RomM platform downloads into a folder inside your ROMs folder. It starts "
             "on the folder ES-DE expects, and uses it if it's already there. If you use "
-            "another frontend, choose one of your own folders instead."
-        )
+            "another frontend, choose one of your own folders instead."))
         info.setWordWrap(True)
         layout.addWidget(info)
 
@@ -82,7 +82,7 @@ class PlatformFoldersTable(QWidget):
         layout.addWidget(self.notice)
 
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Platform", "Local Folder", "Status"])
+        self.table.setHorizontalHeaderLabels([tr("Platform"), tr("Local Folder"), tr("Status")])
         header = self.table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
@@ -97,8 +97,8 @@ class PlatformFoldersTable(QWidget):
         self.table.setSortingEnabled(False)
         layout.addWidget(self.table, 1)
 
-        note = QLabel("Changing a folder doesn't move games you've already downloaded; "
-                      "they stay where they are.")
+        note = QLabel(tr("Changing a folder doesn't move games you've already downloaded; "
+                         "they stay where they are."))
         note.setProperty("role", "hint")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -121,7 +121,7 @@ class PlatformFoldersTable(QWidget):
             return
         current = self.overrides() if self.table.rowCount() else overrides
         self.notice.hide()
-        self._set_status("Loading platforms…")
+        self._set_status(tr("Loading platforms…"))
         self._thread = FetchPlatformsThread(url, api_key)
         self._thread.loaded.connect(lambda p: self._on_loaded(p, current))
         self._thread.failed.connect(lambda e: self._on_failed(e, current))
@@ -133,7 +133,7 @@ class PlatformFoldersTable(QWidget):
 
     def show_problem(self, text: str, retry: bool = False):
         """Show why the platforms can't be loaded, with Try Again if retrying could help"""
-        actions = [("Try Again", self.refresh_requested.emit)] if retry else None
+        actions = [(tr("Try Again"), self.refresh_requested.emit)] if retry else None
         self.notice.show_notice(text, "error", actions=actions, dismiss=None)
 
     def _on_loaded(self, platforms: list, overrides: Dict[str, str]):
@@ -142,7 +142,7 @@ class PlatformFoldersTable(QWidget):
 
     def _on_failed(self, error: str, overrides: Dict[str, str]):
         self._set_status("")
-        self.show_problem(f"Couldn't load the platforms from RomM: {error}", retry=True)
+        self.show_problem(tr("Couldn't load the platforms from RomM: {error}", error=error), retry=True)
         if not self.table.rowCount() and overrides:
             # Still let the user see and edit the folders they changed
             self.set_platforms([{"slug": s, "name": s} for s in overrides], overrides)
@@ -174,7 +174,7 @@ class PlatformFoldersTable(QWidget):
         self.table.setRowCount(len(self._slugs))
         for row, slug in enumerate(self._slugs):
             name_item = QTableWidgetItem(self._names[slug])
-            name_item.setToolTip(f"RomM platform: {slug}")
+            name_item.setToolTip(tr("RomM platform: {slug}", slug=slug))
             self.table.setItem(row, COL_NAME, name_item)
             self.table.setItem(row, COL_STATUS, QTableWidgetItem())
             self._set_folder_widget(row, slug)
@@ -182,7 +182,7 @@ class PlatformFoldersTable(QWidget):
 
     def _set_folder_widget(self, row: int, slug: str):
         combo = QComboBox()
-        combo.setToolTip("Folder inside your ROMs folder")
+        combo.setToolTip(tr("Folder inside your ROMs folder"))
         default, value = self._defaults[slug], self._values[slug]
         combo.addItem(default, default)
         seen = {folder_key(default)}
@@ -225,25 +225,27 @@ class PlatformFoldersTable(QWidget):
     def _show_status(self, row: int, folder: str, status: dict, others: List[str]):
         item = self.table.item(row, COL_STATUS)
         kind, system = status["kind"], status["system"]
-        where = ("The folder is already in your ROMs folder." if status["exists"] else
-                 "It will be created when you download the first game.")
+        where = (tr("The folder is already in your ROMs folder.") if status["exists"] else
+                 tr("It will be created when you download the first game."))
         if kind == DUPLICATE:
-            text, icon, role, color = f"Also used by {', '.join(others)}", "warning", "accent", ERROR_COLOR
-            tip = "Games from these platforms would be mixed in one folder. " + where
+            text, icon, role, color = (tr("Also used by {names}", names=", ".join(others)),
+                                       "warning", "accent", ERROR_COLOR)
+            tip = tr("Games from these platforms would be mixed in one folder.") + " " + where
         elif kind == NOT_ESDE:
-            text, icon, role, color = "Not an ES-DE folder", "warning", "accent", ERROR_COLOR
-            tip = ("ES-DE won't show games from this folder unless you've added it as "
-                   "a custom system. " + where)
+            text, icon, role, color = tr("Not an ES-DE folder"), "warning", "accent", ERROR_COLOR
+            tip = tr("ES-DE won't show games from this folder unless you've added it as "
+                     "a custom system.") + " " + where
         elif kind == EXISTS:
-            text, icon, role, color = "Folder exists", "circle-check", "text", None
+            text, icon, role, color = tr("Folder exists"), "circle-check", "text", None
             tip = where
         else:
-            text, icon, role, color = "New folder, created on first download", "folder", "muted", None
+            text, icon, role, color = (tr("New folder, created on first download"),
+                                       "folder", "muted", None)
             tip = where
         if system:
-            tip += f"\nES-DE system: {system}"
+            tip += "\n" + tr("ES-DE system: {name}", name=system)
         elif kind not in (NOT_ESDE, DUPLICATE):
-            tip += "\nES-DE has no system for this platform."
+            tip += "\n" + tr("ES-DE has no system for this platform.")
         item.setText(text)
         item.setToolTip(tip)
         set_item_icon(item, None, icon, role)

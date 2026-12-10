@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.theme import RED, divider, repolish, theme
+from i18n import tr
 
 
 def set_text_color(item, column: Optional[int], color: Optional[str]) -> None:
@@ -134,11 +135,11 @@ class NoticeBar(QFrame):
         self.hide()
 
     def show_notice(self, text: str, kind: str = "info",
-                    actions: Optional[List[Action]] = None, dismiss: Optional[str] = "OK",
+                    actions: Optional[List[Action]] = None, dismiss: Optional[str] = "",
                     timeout_ms: int = 0):
         """
         actions: (label, callback) pairs; the first is the main action.
-        dismiss: label of a button that just hides the bar, or None for none.
+        dismiss: label of a button that just hides the bar ("" for OK), or None for none.
         timeout_ms: hide the bar by itself after this long (0: stay until dismissed).
         """
         self._kind = kind if kind in _KINDS else "info"
@@ -156,8 +157,8 @@ class NoticeBar(QFrame):
             button.setAutoDefault(False)
             button.clicked.connect(lambda _=False, cb=callback: (self.hide(), cb()))
             self._buttons.addWidget(button)
-        if dismiss:
-            button = QPushButton(dismiss)
+        if dismiss is not None:
+            button = QPushButton(dismiss or tr("OK"))
             button.setAutoDefault(False)
             button.clicked.connect(self.hide)
             self._buttons.addWidget(button)

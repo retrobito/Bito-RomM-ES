@@ -11,10 +11,15 @@ from PyQt6.QtWidgets import (
 )
 
 from config.settings import AppSettings
+from app_info import APP_NAME
+from i18n import AUTO, LANGUAGE_NAMES, tr
 from api.romm_client import RomMClient
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
-from ui.widgets import NoticeBar, SegmentedControl, StatusText, FIELD_MIN_WIDTH, wide_form, wide_line_edit, section, page_header
+from ui.widgets import (
+    NoticeBar, SegmentedControl, StatusText, FIELD_MIN_WIDTH, align_labels, wide_form,
+    wide_line_edit, section, page_header,
+)
 from ui import threads
 from ui.theme import theme
 
@@ -30,7 +35,7 @@ class ConnectionTestThread(QThread):
     def run(self):
         try:
             ok = RomMClient(self.url, self.api_key).test_connection()
-            self.finished_test.emit(ok, "Connected" if ok else "Couldn't connect to the server")
+            self.finished_test.emit(ok, tr("Connected") if ok else tr("Couldn't connect to the server"))
         except Exception as e:
             self.finished_test.emit(False, str(e))
 
@@ -40,7 +45,7 @@ def connection_fields(form: QFormLayout):
     wide_form(form)
     url_input = wide_line_edit(QLineEdit())
     url_input.setPlaceholderText("https://romm.example.com")
-    form.addRow("Server URL:", url_input)
+    form.addRow(tr("Server URL:"), url_input)
 
     api_row = QHBoxLayout()
     api_key_input = QLineEdit()
@@ -48,17 +53,17 @@ def connection_fields(form: QFormLayout):
     api_key_input.setPlaceholderText("rmm_…")
     api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
     api_row.addWidget(api_key_input, 1)
-    show_btn = QPushButton("Show")
+    show_btn = QPushButton(tr("Show"))
     show_btn.setCheckable(True)
     show_btn.toggled.connect(lambda c: (
         api_key_input.setEchoMode(QLineEdit.EchoMode.Normal if c else QLineEdit.EchoMode.Password),
-        show_btn.setText("Hide" if c else "Show")))
+        show_btn.setText(tr("Hide") if c else tr("Show"))))
     api_row.addWidget(show_btn)
-    form.addRow("API Key:", api_row)
+    form.addRow(tr("API Key:"), api_row)
 
     test_row = QHBoxLayout()
     test_row.setSpacing(12)  # the same gap as between the form's labels and fields
-    test_btn = QPushButton("Test Connection")
+    test_btn = QPushButton(tr("Test Connection"))
     test_row.addWidget(test_btn)
     status = StatusText()
     test_row.addWidget(status, 1, Qt.AlignmentFlag.AlignVCenter)  # centred on the button
@@ -67,7 +72,10 @@ def connection_fields(form: QFormLayout):
 
 
 class SettingsPage(QWidget):
-    """All app settings. Emits `saved` after Save, `closed` after Cancel."""
+    """
+    All app settings. Emits `saved` after Save, `closed` after Cancel.
+    A new language is saved, but only used after a restart (see main.py).
+    """
 
     saved = pyqtSignal()
     closed = pyqtSignal()
@@ -82,11 +90,11 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(32, 20, 32, 20)
         layout.setSpacing(12)
 
-        header = page_header(layout, "Settings")
-        cancel_btn = QPushButton("Cancel")
+        header = page_header(layout, tr("Settings"))
+        cancel_btn = QPushButton(tr("Cancel"))
         cancel_btn.clicked.connect(self.closed.emit)
         header.addWidget(cancel_btn)
-        save_btn = QPushButton("Save")
+        save_btn = QPushButton(tr("Save"))
         save_btn.setDefault(True)
         save_btn.clicked.connect(self._save)
         header.addWidget(save_btn)
@@ -99,13 +107,13 @@ class SettingsPage(QWidget):
         # Connection
         connection_tab = QWidget()
         connection_layout = QVBoxLayout(connection_tab)
-        form = section(connection_layout, "RomM Server",
-                       "Your RomM server's address and an API key from your RomM profile.")
+        form = section(connection_layout, tr("RomM Server"),
+                       tr("Your RomM server's address and an API key from your RomM profile."))
         (self.url_input, self.api_key_input,
          self.test_btn, self.conn_status) = connection_fields(form)
         self.test_btn.clicked.connect(self._test_connection)
         connection_layout.addStretch()
-        tabs.addTab(connection_tab, "Connection")
+        tabs.addTab(connection_tab, tr("Connection"))
 
         # Folders
         self.paths_form = PathsForm()
@@ -113,24 +121,35 @@ class SettingsPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.paths_form)
-        tabs.addTab(scroll, "Folders")
+        tabs.addTab(scroll, tr("Folders"))
 
         # Platform folders
         self.platform_table = PlatformFoldersTable()
         self.paths_form.roms_folder_changed.connect(self.platform_table.set_roms_folder)
         self.platform_table.refresh_requested.connect(self._refresh_platforms)
-        tabs.addTab(self.platform_table, "Platform Directory Mapping")
+        tabs.addTab(self.platform_table, tr("Platform Directory Mapping"))
 
         # Appearance
         appearance_tab = QWidget()
         appearance_layout = QVBoxLayout(appearance_tab)
-        form = section(appearance_layout, "Appearance",
-                       "Auto follows your system's light or dark setting.")
-        self.theme_choice = SegmentedControl([("auto", "Auto"), ("dark", "Dark"), ("light", "Light")])
+        form = section(appearance_layout, tr("Appearance"),
+                       tr("Auto follows your system's light or dark setting."))
+        self.theme_choice = SegmentedControl(
+            [("auto", tr("Auto")), ("dark", tr("Dark")), ("light", tr("Light"))])
         self.theme_choice.changed.connect(theme.set_mode)  # preview right away
-        form.addRow("Theme:", self.theme_choice)
+        form.addRow(tr("Theme:"), self.theme_choice)
+        theme_form = form
+
+        form = section(appearance_layout, tr("Language"),
+                       tr("Auto uses your system's language if it's English or Spanish, "
+                          "otherwise English. A new language is used after {app} restarts.",
+                          app=APP_NAME))
+        self.language_choice = SegmentedControl(
+            [(AUTO, tr("Auto"))] + list(LANGUAGE_NAMES.items()))
+        form.addRow(tr("Language:"), self.language_choice)
+        align_labels([theme_form, form])
         appearance_layout.addStretch()
-        tabs.addTab(appearance_tab, "Appearance")
+        tabs.addTab(appearance_tab, tr("Appearance"))
 
         layout.addWidget(tabs, 1)
         self.tabs = tabs
@@ -142,6 +161,7 @@ class SettingsPage(QWidget):
         self.url_input.setText(self.settings.server_url)
         self.api_key_input.setText(self.settings.api_key)
         self.theme_choice.set_value(self.settings.theme)
+        self.language_choice.set_value(self.settings.language)
         self.paths_form.load(self.settings)
         self.platform_table.set_roms_folder(self.settings.roms_folder, rescan=True)
         if platforms:
@@ -158,10 +178,10 @@ class SettingsPage(QWidget):
         url = self.url_input.text().strip()
         api_key = self.api_key_input.text().strip()
         if not url or not api_key:
-            self.conn_status.setText("Enter the server URL and API key")
+            self.conn_status.setText(tr("Enter the server URL and API key"))
             return
         self.test_btn.setEnabled(False)
-        self.conn_status.setText("Testing…")
+        self.conn_status.setText(tr("Testing…"))
         thread = ConnectionTestThread(url, api_key)
         thread.finished_test.connect(self._on_test_finished)
         threads.start(thread)
@@ -176,7 +196,7 @@ class SettingsPage(QWidget):
         api_key = self.api_key_input.text().strip()
         if not url or not api_key:
             self.platform_table.show_problem(
-                "Enter the server URL and API key in the Connection tab to load the platforms.")
+                tr("Enter the server URL and API key in the Connection tab to load the platforms."))
             return
         self.platform_table.fetch(url, api_key, self.settings.platform_folders)
 
@@ -185,7 +205,7 @@ class SettingsPage(QWidget):
         api_key = self.api_key_input.text().strip()
         if not url or not api_key:
             self.tabs.setCurrentIndex(0)
-            self.notice.show_notice("Enter the server URL and API key.", "error")
+            self.notice.show_notice(tr("Enter the server URL and API key."), "error")
             return
         error = self.paths_form.validate()
         if error:
@@ -198,6 +218,7 @@ class SettingsPage(QWidget):
         self.paths_form.apply(self.settings)
         self.settings.platform_folders = self.platform_table.overrides()
         self.settings.theme = self.theme_choice.value() or "auto"
+        self.settings.language = self.language_choice.value() or AUTO
         theme.set_mode(self.settings.theme)
         self.notice.hide()
         self.saved.emit()
