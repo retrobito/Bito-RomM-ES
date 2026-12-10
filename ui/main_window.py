@@ -16,6 +16,7 @@ from PyQt6.QtGui import QAction, QImage, QKeySequence, QPainter, QPainterPath, Q
 
 from app_info import APP_NAME
 from config.settings import AppSettings
+from platforms.names import short_platform_name
 from api.romm_client import RomMClient, RomMError
 from ui.settings_page import SettingsPage
 from ui.game_browser import GameBrowser
@@ -506,7 +507,8 @@ class MainWindow(QMainWindow):
         if self._library_mode == self.PLATFORMS:
             entries = [("all", None, "All Games", None)]
             for platform in self.platforms:
-                name = platform.get("name", platform.get("slug", "Unknown"))
+                name = short_platform_name(
+                    platform.get("name") or platform.get("slug") or "Unknown", platform.get("slug"))
                 entries.append(("platform", platform.get("id"), name, platform))
         else:
             entries = [("collection", c.get("id"), c.get("name", "Unknown"), c)
@@ -516,7 +518,8 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, (kind, key, data))
             if kind == "platform":
                 count = data.get("rom_count", 0)
-                item.setToolTip(f"{name}: {count} game{'s' if count != 1 else ''}")
+                full = data.get("name") or name
+                item.setToolTip(f"{full}: {count} game{'s' if count != 1 else ''}")
             self.library_list.addItem(item)
             if self._selection == (kind, key) and self.pages.currentWidget() is self.game_browser:
                 item.setSelected(True)
