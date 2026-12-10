@@ -4,21 +4,24 @@ Game browsing widget with grid view and lazy loading
 
 import shutil
 
+from typing import Optional
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
-    QLabel, QFrame, QApplication, QMenu, QToolButton
+    QLabel, QFrame, QMenu, QToolButton, QPushButton
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect
-from PyQt6.QtGui import QPixmap, QImage
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect, QRectF, QPointF, QSize
+from PyQt6.QtGui import QPixmap, QImage, QPainter, QPainterPath, QColor, QPen, QActionGroup
 
 from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
 from utils.downloader import Downloader, FolderUnavailable, require_folder
-from ui.download_manager import DownloadManager
-from ui.downloads_panel import format_size
+from ui.download_manager import FAILED, RUNNING, DownloadManager
+from ui.downloads_panel import format_size, job_status_text
 from ui.game_detail import GameDetailWidget
+from ui.theme import CREAM, divider, repolish, theme
 from ui.widgets import NoticeBar
-from ui import threads
+from ui import icons, threads
 
 
 class FetchRomsThread(QThread):
@@ -67,16 +70,205 @@ class CoverLoaderThread(QThread):
             pass
 
 
-class GameCard(QFrame):
-    """Individual game card widget"""
-    
+class ElidedLabel(QLabel):
+    """One line of text, cut short with "…" when it doesn't fit"""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._full = text
+        self.setMinimumWidth(1)
+        self.setText(text)
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self._elide()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        self.setText(shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+
+class CoverView(QWidget):
+    """
+    A game's cover art, with a check badge when it's downloaded, a download
+    button when it isn't, and a progress line while it downloads.
+    """
+
+    download_clicked = pyqtSignal()
+
+    RADIUS = 6
+    BADGE = 28
+    MARGIN = 10
+    MAX_IMAGE_HEIGHT = 900  # physical pixels kept in memory per cover
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self._image: Optional[QImage] = None
+        self._cache: Optional[QPixmap] = None
+        self._cache_key = None
+        self.downloaded = False
+        self.can_download = True
+        self.progress: Optional[float] = None  # 0..1 while downloading, -1 when unknown
+        self._hover = False
+        self._hover_button = False
+
+    # State
+
+    def set_image(self, image: Optional[QImage]) -> None:
+        if image is not None and image.height() > self.MAX_IMAGE_HEIGHT:
+            image = image.scaledToHeight(self.MAX_IMAGE_HEIGHT,
+                                         Qt.TransformationMode.SmoothTransformation)
+        self._image = image
+        self._cache = None
+        self.update()
+
+    def set_state(self, downloaded: bool, can_download: bool, progress: Optional[float]) -> None:
+        self.downloaded = downloaded
+        self.can_download = can_download
+        self.progress = progress
+        self.update()
+
+    # Geometry
+
+    def _button_rect(self) -> QRectF:
+        size = self.BADGE + 2
+        return QRectF(self.width() - self.MARGIN - size, self.height() - self.MARGIN - size, size, size)
+
+    def _button_visible(self) -> bool:
+        return self.can_download and not self.downloaded
+
+    # Mouse
+
+    def mouseMoveEvent(self, event):
+        over = self._button_visible() and self._button_rect().contains(event.position())
+        if over != self._hover_button:
+            self._hover_button = over
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, event):
+        self._hover = self._hover_button = False
+        self.update()
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.MouseButton.LeftButton and self._button_visible()
+                and self._button_rect().contains(event.position())):
+            event.accept()
+            self.download_clicked.emit()
+            return
+        event.ignore()  # the card handles it
+
+    # Painting
+
+    def _scaled(self, ratio: float) -> Optional[QPixmap]:
+        """The cover filling this widget (cropped a little if its shape differs)"""
+        if self._image is None or self._image.isNull():
+            return None
+        key = (self.width(), self.height(), ratio)
+        if self._cache is not None and self._cache_key == key:
+            return self._cache
+        target_w, target_h = round(self.width() * ratio), round(self.height() * ratio)
+        img_ratio = self._image.width() / max(1, self._image.height())
+        box_ratio = target_w / max(1, target_h)
+        # Close to the box's shape: fill it. Very different (e.g. landscape box
+        # art): show it whole rather than crop away most of it.
+        fill = 0.72 <= img_ratio / box_ratio <= 1.38
+        mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if fill
+                else Qt.AspectRatioMode.KeepAspectRatio)
+        scaled = self._image.scaled(target_w, target_h, mode,
+                                    Qt.TransformationMode.SmoothTransformation)
+        if fill:
+            x = (scaled.width() - target_w) // 2
+            y = (scaled.height() - target_h) // 2
+            scaled = scaled.copy(x, y, target_w, target_h)
+        pixmap = QPixmap.fromImage(scaled)
+        pixmap.setDevicePixelRatio(ratio)
+        self._cache, self._cache_key = pixmap, key
+        return pixmap
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        ratio = self.devicePixelRatioF()
+        rect = QRectF(self.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, self.RADIUS, self.RADIUS)
+        painter.setClipPath(clip)
+
+        painter.fillRect(rect, theme.qcolor("surface"))
+        pixmap = self._scaled(ratio)
+        if pixmap is not None:
+            w = pixmap.width() / ratio
+            h = pixmap.height() / ratio
+            painter.drawPixmap(QPointF((rect.width() - w) / 2, (rect.height() - h) / 2), pixmap)
+        else:
+            icon = icons.render("image", theme.color("disabled"), 32, ratio, 1.5)
+            painter.drawPixmap(QPointF((rect.width() - 32) / 2, (rect.height() - 32) / 2), icon)
+
+        if self._hover:
+            hover = QColor(CREAM)
+            hover.setAlphaF(0.07)
+            painter.fillRect(rect, hover)
+
+        # Download progress along the bottom edge
+        if self.progress is not None:
+            bar = QRectF(0, rect.height() - 4, rect.width(), 4)
+            track = QColor("#000000")
+            track.setAlphaF(0.45)
+            painter.fillRect(bar, track)
+            if self.progress >= 0:
+                painter.fillRect(QRectF(0, bar.top(), rect.width() * min(self.progress, 1.0), 4),
+                                 QColor(CREAM))
+
+        painter.setClipping(False)
+        if self.downloaded:
+            size = self.BADGE
+            badge = QRectF(rect.width() - self.MARGIN - size, self.MARGIN, size, size)
+            self._draw_badge(painter, badge, round_shape=True, icon="check", ratio=ratio)
+        elif self._button_visible():
+            self._draw_badge(painter, self._button_rect(), round_shape=False, icon="download",
+                             ratio=ratio, hover=self._hover_button)
+
+    def _draw_badge(self, painter: QPainter, rect: QRectF, round_shape: bool, icon: str,
+                    ratio: float, hover: bool = False):
+        """Red circle or rounded square with a cream outline and icon"""
+        fill = QColor(theme.color("accent_hover" if hover else "accent"))
+        painter.setPen(QPen(QColor(CREAM), 1.5))
+        painter.setBrush(fill)
+        inner = rect.adjusted(0.75, 0.75, -0.75, -0.75)
+        if round_shape:
+            painter.drawEllipse(inner)
+        else:
+            painter.drawRoundedRect(inner, 7, 7)
+        side = round(rect.width() * 0.56)
+        pixmap = icons.render(icon, CREAM, side, ratio, 2.25)
+        painter.drawPixmap(QPointF(rect.center().x() - side / 2, rect.center().y() - side / 2), pixmap)
+
+
+class GameCard(QWidget):
+    """A game in the grid: cover, title, and status underneath"""
+
     clicked = pyqtSignal(dict)
-    
-    CARD_WIDTH = 160
-    CARD_HEIGHT = 240
-    COVER_WIDTH = 144
-    COVER_HEIGHT = 192
-    
+    download_requested = pyqtSignal(dict)
+
+    MIN_WIDTH = 160
+    COVER_RATIO = 4 / 3  # cover height / width
+    TEXT_HEIGHT = 50
+
     def __init__(self, rom: dict, settings: AppSettings, is_downloaded: bool = False):
         super().__init__()
         self.rom = rom
@@ -85,137 +277,113 @@ class GameCard(QFrame):
         self.cover_loaded = False
         self.cover_loading = False
         self.is_downloaded = is_downloaded
-        
-        # Get device pixel ratio for HiDPI support
-        self.pixel_ratio = QApplication.primaryScreen().devicePixelRatio()
-        
-        self.setFrameStyle(QFrame.Shape.Box)
-        self.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
+        self.job = None  # latest download job for this game, if any
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet("""
-            GameCard {
-                background: #2d2d2d;
-                border: 1px solid #3d3d3d;
-                border-radius: 8px;
-            }
-            GameCard:hover {
-                border: 1px solid #5d5d5d;
-                background: #3d3d3d;
-            }
-        """)
-        
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(4)
-        
-        # Cover container for overlay
-        self.cover_container = QWidget()
-        self.cover_container.setFixedSize(self.COVER_WIDTH, self.COVER_HEIGHT)
-        
-        self.cover_label = QLabel(self.cover_container)
-        self.cover_label.setFixedSize(self.COVER_WIDTH, self.COVER_HEIGHT)
-        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover_label.setStyleSheet("background: #1d1d1d; border-radius: 4px; color: #888888;")
-        self.cover_label.setText("")
-        self.cover_label.setScaledContents(False)
-        
-        # Download indicator
-        self.download_badge = QLabel(self.cover_container)
-        self.download_badge.setFixedSize(24, 24)
-        self.download_badge.move(self.COVER_WIDTH - 28, 4)
-        self.download_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.download_badge.setStyleSheet("""
-            QLabel {
-                background: #4caf50;
-                border-radius: 12px;
-                color: white;
-                font-size: 14px;
-                font-weight: bold;
-            }
-        """)
-        self.download_badge.setText("✓")
-        self.download_badge.setVisible(is_downloaded)
-        
-        layout.addWidget(self.cover_container)
-        
-        name = rom.get("name", rom.get("fs_name", "Unknown"))
-        if len(name) > 20:
-            name = name[:18] + "..."
-        name_label = QLabel(name)
-        name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        name_label.setStyleSheet("color: white; font-size: 11px;")
-        name_label.setWordWrap(True)
-        name_label.setMaximumHeight(32)
-        layout.addWidget(name_label)
-    
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.cover = CoverView()
+        self.cover.download_clicked.connect(lambda: self.download_requested.emit(self.rom))
+        layout.addWidget(self.cover)
+        layout.addSpacing(10)
+
+        name = rom.get("name") or rom.get("fs_name") or "Unknown"
+        self.name_label = ElidedLabel(name)
+        self.name_label.setFont(theme.font(14, 600))
+        layout.addWidget(self.name_label)
+        layout.addSpacing(2)
+        self.status_label = ElidedLabel("")
+        self.status_label.setFont(theme.font(12))
+        self.status_label.setProperty("role", "muted")
+        layout.addWidget(self.status_label)
+        layout.addStretch()
+
+        self.set_width(self.MIN_WIDTH)
+        self._update_state()
+
+    def set_width(self, width: int) -> None:
+        cover_height = round(width * self.COVER_RATIO)
+        self.cover.setFixedSize(width, cover_height)
+        self.setFixedSize(width, cover_height + self.TEXT_HEIGHT)
+
+    @classmethod
+    def height_for(cls, width: int) -> int:
+        return round(width * cls.COVER_RATIO) + cls.TEXT_HEIGHT
+
     def set_cover(self, data: bytes):
-        """Set cover image from bytes with HiDPI support"""
+        """Set cover image from bytes"""
         image = QImage()
         image.loadFromData(data)
-        
-        if not image.isNull():
-            # Target size in physical pixels for HiDPI
-            target_width = int(self.COVER_WIDTH * self.pixel_ratio)
-            target_height = int(self.COVER_HEIGHT * self.pixel_ratio)
-            
-            # Scale the image
-            if image.width() > target_width or image.height() > target_height:
-                # Scale down large images
-                scaled_image = image.scaled(
-                    target_width, target_height,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
-                )
-            elif image.width() < self.COVER_WIDTH and image.height() < self.COVER_HEIGHT:
-                # Don't scale up very small images - just use as is
-                scaled_image = image
-            else:
-                # Image is roughly the right size
-                scaled_image = image.scaled(
-                    target_width, target_height,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
-                )
-            
-            pixmap = QPixmap.fromImage(scaled_image)
-            pixmap.setDevicePixelRatio(self.pixel_ratio)
-            self.cover_label.setPixmap(pixmap)
-        else:
-            self.cover_label.setText("No Cover")
-        
+        self.cover.set_image(None if image.isNull() else image)
         self.cover_loaded = True
         self.cover_loading = False
-    
+
     def set_downloaded(self, downloaded: bool):
         """Update download status"""
         self.is_downloaded = downloaded
-        self.download_badge.setVisible(downloaded)
+        self._update_state()
+
+    def set_job(self, job) -> None:
+        self.job = job
+        self._update_state()
+
+    def _update_state(self):
+        job = self.job
+        active = job is not None and not job.finished
+        progress = None
+        role = "muted"
+        if active and job.status == RUNNING:
+            text = job_status_text(job, None)
+            progress = job.done / job.total if job.total else -1
+        elif active:
+            text = "Queued"
+            progress = 0.0
+        elif job is not None and job.status == FAILED and not self.is_downloaded:
+            text = "Download failed"
+            role = "accent"
+            self.status_label.setToolTip(job.message)
+        else:
+            text = "Downloaded" if self.is_downloaded else ""
+        self.status_label.set_full_text(text)
+        if self.status_label.property("role") != role:
+            self.status_label.setProperty("role", role)
+            repolish(self.status_label)
+        self.cover.set_state(self.is_downloaded, not active, progress)
     
     def needs_cover(self) -> bool:
         """Check if this card needs its cover loaded"""
         return not self.cover_loaded and not self.cover_loading
     
     def mousePressEvent(self, event):
-        self.clicked.emit(self.rom)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.rom)
 
 
 class FlowGridWidget(QWidget):
-    """Widget that arranges children in a responsive grid"""
+    """Arranges game cards in columns that fill the available width"""
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.items = []
-        self.spacing = 12
-        self.margin = 12
-        self.item_width = GameCard.CARD_WIDTH
-        self.item_height = GameCard.CARD_HEIGHT
+        self.h_spacing = 24
+        self.v_spacing = 22
+        self.side_margin = 32
+        self.top_margin = 4
+        self.bottom_margin = 32
+        self.item_width = GameCard.MIN_WIDTH
     
     def add_item(self, widget):
         """Add a widget to the grid"""
         widget.setParent(self)
         self.items.append(widget)
-        self._relayout()
     
+    def set_items(self, widgets):
+        """Lay out these widgets (already added) in this order"""
+        self.items = list(widgets)
+        self._relayout()
+
     def clear(self):
         """Remove all items"""
         for item in self.items:
@@ -229,44 +397,50 @@ class FlowGridWidget(QWidget):
             self.setMinimumHeight(0)
             return
         
-        width = self.width()
-        if width < self.item_width + self.margin * 2:
-            width = self.item_width + self.margin * 2
+        available = max(self.width() - self.side_margin * 2, GameCard.MIN_WIDTH)
+        columns = max(1, (available + self.h_spacing) // (GameCard.MIN_WIDTH + self.h_spacing))
+        width = int((available - (columns - 1) * self.h_spacing) / columns)
+        height = GameCard.height_for(width)
         
-        # Calculate columns based on available width
-        available_width = width - self.margin * 2
-        columns = max(1, (available_width + self.spacing) // (self.item_width + self.spacing))
-        
-        # Calculate starting x to center the grid
-        total_items_width = columns * self.item_width + (columns - 1) * self.spacing
-        start_x = (width - total_items_width) // 2
-        
-        # Position items
-        x = start_x
-        y = self.margin
-        col = 0
-        
-        for item in self.items:
-            item.move(x, y)
+        for index, item in enumerate(self.items):
+            if item.width() != width:
+                item.set_width(width)
+            row, col = divmod(index, columns)
+            item.move(self.side_margin + col * (width + self.h_spacing),
+                      self.top_margin + row * (height + self.v_spacing))
             item.show()
-            
-            col += 1
-            if col >= columns:
-                col = 0
-                x = start_x
-                y += self.item_height + self.spacing
-            else:
-                x += self.item_width + self.spacing
         
-        # Calculate total height
         rows = (len(self.items) + columns - 1) // columns
-        total_height = rows * (self.item_height + self.spacing) + self.margin * 2
-        self.setMinimumHeight(total_height)
+        self.setMinimumHeight(self.top_margin + rows * (height + self.v_spacing) + self.bottom_margin)
     
     def resizeEvent(self, event):
         """Handle resize"""
         super().resizeEvent(event)
         self._relayout()
+
+
+class MenuButton(QToolButton):
+    """A flat button with a chevron on the right that opens a menu"""
+
+    def __init__(self, text: str, icon: str, parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.setIcon(theme.icon(icon))
+
+    def setText(self, text: str) -> None:
+        super().setText(f" {text}")  # a little space after the icon
+        self.setIconSize(QSize(16, 16))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QToolButton { padding-right: 28px; font-size: 14px; }")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        ratio = self.devicePixelRatioF()
+        chevron = icons.render("chevron-down", theme.color("text"), 14, ratio)
+        painter.drawPixmap(QPointF(self.width() - 22, (self.height() - 14) / 2), chevron)
 
 
 class GameBrowser(QWidget):
@@ -283,6 +457,7 @@ class GameBrowser(QWidget):
         self.active_loaders = []  # Active cover loader threads
         self._fetch_generation = 0  # ignore results from superseded fetches
         self.max_concurrent_loads = 6
+        self.sort_key = "shelf"
         
         self._setup_ui()
         
@@ -297,51 +472,88 @@ class GameBrowser(QWidget):
         self.downloader = Downloader(client, self.settings)
         self.detail_widget.set_client(client)
 
+    SORTS = [
+        ("shelf", "Shelf order"),
+        ("title", "Title A–Z"),
+        ("title-desc", "Title Z–A"),
+        ("downloaded", "Downloaded first"),
+        ("missing", "Not downloaded first"),
+    ]
+
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        
-        header = QWidget()
-        header.setStyleSheet("background: #1d1d1d; padding: 10px;")
-        header_layout = QHBoxLayout(header)
-        
-        self.title_label = QLabel("All Games")
-        self.title_label.setStyleSheet("font-size: 18px; font-weight: bold; color: white;")
-        header_layout.addWidget(self.title_label)
-        
-        self.count_label = QLabel("")
-        self.count_label.setStyleSheet("color: gray;")
-        header_layout.addWidget(self.count_label)
-        
-        header_layout.addStretch()
+        layout.setSpacing(0)
+
+        header = QVBoxLayout()
+        header.setContentsMargins(32, 22, 32, 10)
+        header.setSpacing(0)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(2)
+        self.title_label = ElidedLabel("All Games")
+        self.title_label.setProperty("role", "title")
+        title_row.addWidget(self.title_label, 1)
 
         # "Download All", with artwork updates for games you already have in its menu
-        self.bulk_btn = QToolButton()
-        self.bulk_btn.setText("Download All")
+        self.bulk_btn = QPushButton(" Download All")
+        self.bulk_btn.setIcon(theme.icon("download", "on_accent"))
+        self.bulk_btn.setIconSize(QSize(18, 18))
+        self.bulk_btn.setProperty("accent", True)
+        self.bulk_btn.setProperty("split", "main")
         self.bulk_btn.setToolTip("Download every game shown here that you don't have yet")
-        self.bulk_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.bulk_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.bulk_btn.clicked.connect(self._download_all)
-        menu = QMenu(self.bulk_btn)
-        menu.addAction("Download All Missing Games…", self._download_all)
-        menu.addAction("Update Artwork & Details for Downloaded Games…", self._update_all)
-        self.bulk_btn.setMenu(menu)
-        self.bulk_btn.setEnabled(False)
-        self.bulk_btn.setStyleSheet(
-            "QToolButton { background: #0066cc; color: white; border-radius: 5px;"
-            " padding: 6px 12px; font-weight: bold; }"
-            "QToolButton:disabled { background: #444; color: #999; }")
-        header_layout.addWidget(self.bulk_btn)
-        layout.addWidget(header)
+        self.bulk_menu_btn = QPushButton()
+        self.bulk_menu_btn.setIcon(theme.icon("chevron-down", "on_accent"))
+        self.bulk_menu_btn.setIconSize(QSize(18, 18))
+        self.bulk_menu_btn.setProperty("accent", True)
+        self.bulk_menu_btn.setProperty("split", "menu")
+        self.bulk_menu_btn.setToolTip("More download options")
+        self.bulk_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        menu = QMenu(self.bulk_menu_btn)
+        menu.addAction(theme.icon("download"), "Download All Missing Games…", self._download_all)
+        menu.addAction(theme.icon("image"), "Update Artwork & Details for Downloaded Games…",
+                       self._update_all)
+        self.bulk_menu_btn.setMenu(menu)
+        for button in (self.bulk_btn, self.bulk_menu_btn):
+            button.setAutoDefault(False)
+            button.setEnabled(False)
+            title_row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addLayout(title_row)
+        header.addSpacing(14)
+        header.addWidget(divider())
+        header.addSpacing(14)
+
+        info_row = QHBoxLayout()
+        self.count_label = QLabel("")
+        self.count_label.setProperty("role", "caption")
+        info_row.addWidget(self.count_label)
+        info_row.addStretch()
+        self.sort_btn = MenuButton("Shelf order", "sort")
+        self.sort_btn.setToolTip("Order of the games")
+        sort_menu = QMenu(self.sort_btn)
+        sort_group = QActionGroup(sort_menu)
+        for key, label in self.SORTS:
+            action = sort_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == self.sort_key)
+            action.triggered.connect(lambda _=False, k=key: self._set_sort(k))
+            sort_group.addAction(action)
+        self.sort_btn.setMenu(sort_menu)
+        info_row.addWidget(self.sort_btn)
+        header.addLayout(info_row)
+        layout.addLayout(header)
 
         # Confirmations and messages, inside the window (no popups)
         self.notice = NoticeBar()
         notice_row = QHBoxLayout()
-        notice_row.setContentsMargins(10, 6, 10, 0)
+        notice_row.setContentsMargins(32, 0, 32, 12)
         notice_row.addWidget(self.notice)
         layout.addLayout(notice_row)
         
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         
@@ -350,13 +562,59 @@ class GameBrowser(QWidget):
         
         self.grid_widget = FlowGridWidget()
         self.scroll_area.setWidget(self.grid_widget)
-        layout.addWidget(self.scroll_area)
+        layout.addWidget(self.scroll_area, 1)
         
         self.detail_widget = GameDetailWidget(self.client, self.settings, self.manager)
         self.detail_widget.hide()
         self.detail_widget.close_requested.connect(self._hide_detail)
         self.manager.rom_downloaded.connect(self.mark_downloaded)
+        self.manager.jobs_added.connect(self._on_jobs_added)
+        self.manager.job_changed.connect(self._on_job_changed)
         layout.addWidget(self.detail_widget)
+
+    def _on_jobs_added(self, jobs: list):
+        for job in jobs:
+            card = self.cards.get(job.rom_id) if job.rom_id is not None else None
+            if card is not None:
+                card.set_job(job)
+
+    def _on_job_changed(self, job):
+        card = self.cards.get(job.rom_id) if job.rom_id is not None else None
+        if card is not None and (card.job is None or card.job is job or card.job.finished):
+            card.set_job(job)
+
+    def _download_one(self, rom: dict):
+        """The download button on a cover"""
+        try:
+            require_folder(self.settings.roms_folder, "ROMs folder")
+        except FolderUnavailable as e:
+            self.notice.show_notice(str(e), "error")
+            return
+        self.manager.enqueue_roms([rom])
+
+    def _set_sort(self, key: str):
+        self.sort_key = key
+        self.sort_btn.setText(dict(self.SORTS)[key])
+        self._apply_sort()
+
+    def _apply_sort(self):
+        order = {id(rom): i for i, rom in enumerate(self.current_roms)}
+        cards = [self.cards[r.get("id")] for r in self.current_roms if r.get("id") in self.cards]
+        shelf = lambda c: order.get(id(c.rom), 0)
+        title = lambda c: (c.rom.get("name") or c.rom.get("fs_name") or "").casefold()
+        key = self.sort_key
+        if key == "title":
+            cards.sort(key=title)
+        elif key == "title-desc":
+            cards.sort(key=title, reverse=True)
+        elif key == "downloaded":
+            cards.sort(key=lambda c: (not c.is_downloaded, shelf(c)))
+        elif key == "missing":
+            cards.sort(key=lambda c: (c.is_downloaded, shelf(c)))
+        else:
+            cards.sort(key=shelf)
+        self.grid_widget.set_items(cards)
+        QTimer.singleShot(50, self._load_visible_covers)
     
     def _on_scroll(self):
         """Handle scroll events with debouncing"""
@@ -426,18 +684,27 @@ class GameBrowser(QWidget):
         self._clear_grid()
         self.current_roms = roms
         
+        jobs = {}
+        for job in self.manager.jobs:  # latest job per game
+            if job.rom_id is not None:
+                jobs[job.rom_id] = job
         for rom in roms:
             is_downloaded = self.downloader.is_rom_downloaded(rom)
             card = GameCard(rom, self.settings, is_downloaded)
             card.clicked.connect(self._on_game_clicked)
+            card.download_requested.connect(self._download_one)
+            if rom.get("id") in jobs:
+                card.set_job(jobs[rom.get("id")])
             self.grid_widget.add_item(card)
             self.cards[rom.get("id")] = card
         
-        self.count_label.setText(f"{len(roms)} games")
+        self.count_label.setText(f"{len(roms)} GAME{'' if len(roms) == 1 else 'S'}")
         self.bulk_btn.setEnabled(bool(roms))
+        self.bulk_menu_btn.setEnabled(bool(roms))
+        self.scroll_area.verticalScrollBar().setValue(0)
         
-        # Load visible covers after grid is populated
-        QTimer.singleShot(100, self._load_visible_covers)
+        # Lays out the grid and loads the covers in view
+        self._apply_sort()
     
     def _on_game_clicked(self, rom: dict):
         """Show game detail panel"""
@@ -456,8 +723,8 @@ class GameBrowser(QWidget):
     
     def load_platform(self, platform: dict):
         """Load games for a platform"""
-        self.title_label.setText(platform.get("name", "Platform"))
-        self.count_label.setText("Loading...")
+        self.title_label.set_full_text(platform.get("name", "Platform"))
+        self.count_label.setText("LOADING…")
         self._hide_detail()
         
         self._fetch(FetchRomsThread(
@@ -467,8 +734,8 @@ class GameBrowser(QWidget):
     
     def load_collection(self, collection: dict):
         """Load games for a collection"""
-        self.title_label.setText(collection.get("name", "Collection"))
-        self.count_label.setText("Loading...")
+        self.title_label.set_full_text(collection.get("name", "Collection"))
+        self.count_label.setText("LOADING…")
         self._hide_detail()
         
         self._fetch(FetchRomsThread(
@@ -478,16 +745,16 @@ class GameBrowser(QWidget):
     
     def load_all_games(self):
         """Load all games"""
-        self.title_label.setText("All Games")
-        self.count_label.setText("Loading...")
+        self.title_label.set_full_text("All Games")
+        self.count_label.setText("LOADING…")
         self._hide_detail()
         
         self._fetch(FetchRomsThread(self.client))
     
     def search_games(self, query: str):
         """Search for games"""
-        self.title_label.setText(f"Search: {query}")
-        self.count_label.setText("Searching...")
+        self.title_label.set_full_text(f"“{query}”")
+        self.count_label.setText("SEARCHING…")
         self._hide_detail()
         
         self._fetch(FetchRomsThread(self.client, search=query))
@@ -498,6 +765,7 @@ class GameBrowser(QWidget):
         generation = self._fetch_generation
         self.current_roms = []
         self.bulk_btn.setEnabled(False)  # until the new list arrives
+        self.bulk_menu_btn.setEnabled(False)
         self.notice.hide()  # a confirmation was about the previous list
         thread.loaded.connect(
             lambda roms: generation == self._fetch_generation and self._populate_grid(roms))
@@ -506,12 +774,13 @@ class GameBrowser(QWidget):
         threads.start(thread)
 
     def _on_error(self, error: str):
-        self.count_label.setText(f"Error: {error}")
+        self.count_label.setText("")
+        self.notice.show_notice(f"Couldn't load the games: {error}", "error")
 
     # Bulk downloads
 
     def _view_name(self) -> str:
-        return self.title_label.text()
+        return self.title_label.full_text()
 
     def _download_all(self):
         roms = self.current_roms

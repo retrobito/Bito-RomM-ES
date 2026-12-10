@@ -19,18 +19,22 @@ from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
 from utils.downloader import Downloader, FolderUnavailable, require_folder
 from ui import threads
+from ui.theme import theme
 from ui.download_manager import BIOS, FAILED, DownloadManager, Job
 from ui.downloads_panel import format_size, job_status_text
-from ui.widgets import NoticeBar, set_text_color
+from ui.widgets import (
+    ACTIVE_COLOR, ERROR_COLOR, NoticeBar, page_header, set_item_icon, set_text_color,
+)
 
 COL_NAME, COL_SIZE, COL_STATUS, COL_DEST = range(4)
 ROLE_DATA = Qt.ItemDataRole.UserRole
 
+# status -> (text, icon, icon colour role, text colour)
 STATUS_TEXT = {
-    "installed": ("✓ Installed", "#4caf50"),
-    "partial": ("Partly installed", "#f0a020"),
-    "missing": ("Not installed", None),
-    "unavailable": ("Can't place", "#f44336"),
+    "installed": ("Installed", "circle-check", "text", None),
+    "partial": ("Partly installed", "warning", "muted", None),
+    "missing": ("Not installed", None, "text", None),
+    "unavailable": ("Can't place", "warning", "accent", ERROR_COLOR),
 }
 
 
@@ -63,19 +67,17 @@ class BiosPage(QWidget):
         self._generation = 0
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(32, 20, 32, 20)
+        layout.setSpacing(12)
 
-        header = QHBoxLayout()
-        title = QLabel("BIOS Files")
-        title.setStyleSheet("font-size: 18px; font-weight: bold;")
-        header.addWidget(title)
-        header.addStretch()
+        header = page_header(layout, "BIOS Files")
         self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.setIcon(theme.icon("refresh"))
         self.refresh_btn.clicked.connect(self.reload)
         header.addWidget(self.refresh_btn)
-        layout.addLayout(header)
 
         self.info = QLabel()
+        self.info.setProperty("role", "muted")
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
 
@@ -217,8 +219,8 @@ class BiosPage(QWidget):
             warnings = plan.warnings + [
                 f"{d.label}: its folder ({d.root}) isn't available, so it won't be copied there."
                 for d in plan.destinations if not d.root.is_dir()]
-            item.setText(COL_DEST, (", ".join(d.label for d in plan.destinations) or "—") +
-                         (" ⚠" if warnings else ""))
+            item.setText(COL_DEST, ", ".join(d.label for d in plan.destinations) or "—")
+            set_item_icon(item, COL_DEST, "warning" if warnings else None, "accent")
             item.setToolTip(COL_DEST, "\n".join([str(d.path) for d in plan.destinations] +
                                                 warnings))
 
@@ -227,11 +229,13 @@ class BiosPage(QWidget):
                 self._show_job(item, job)
             elif job is not None and job.status == FAILED:
                 item.setText(COL_STATUS, f"Failed: {job.message}")
-                set_text_color(item, COL_STATUS, "#f44336")
+                set_item_icon(item, COL_STATUS, "warning", "accent")
+                set_text_color(item, COL_STATUS, ERROR_COLOR)
                 item.setToolTip(COL_STATUS, job.message)
             else:
-                text, color = STATUS_TEXT[status]
+                text, icon, icon_role, color = STATUS_TEXT[status]
                 item.setText(COL_STATUS, text)
+                set_item_icon(item, COL_STATUS, icon, icon_role)
                 set_text_color(item, COL_STATUS, color)
                 item.setToolTip(COL_STATUS, job.warning if job is not None else "")
 
@@ -242,7 +246,7 @@ class BiosPage(QWidget):
                         for j in range(parent.childCount())]
             done = statuses.count("installed")
             parent.setText(COL_STATUS, f"{done} of {len(statuses)} installed")
-            set_text_color(parent, COL_STATUS, "#4caf50" if done == len(statuses) else None)
+            set_item_icon(parent, COL_STATUS, "circle-check" if done == len(statuses) else None)
 
         if self._file_items:
             self.status_label.setText(
@@ -257,7 +261,8 @@ class BiosPage(QWidget):
 
     def _show_job(self, item: QTreeWidgetItem, job: Job):
         item.setText(COL_STATUS, job_status_text(job, self.manager))
-        set_text_color(item, COL_STATUS, "#2196f3")
+        set_item_icon(item, COL_STATUS, "download", "accent")
+        set_text_color(item, COL_STATUS, ACTIVE_COLOR)
 
     def _on_job_changed(self, job: Job):
         if job.kind != BIOS:
