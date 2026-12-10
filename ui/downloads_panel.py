@@ -5,13 +5,14 @@ progress and buttons to cancel, retry, and clear.
 
 from typing import Dict
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
-    QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ui.widgets import set_text_color
+from ui.theme import theme
+from ui.widgets import ACTIVE_COLOR, ERROR_COLOR, set_item_icon, set_text_color
 from ui.download_manager import (
     BIOS, CANCELLED, DONE, EXTRAS, FAILED, QUEUED, RUNNING, SKIPPED,
     DownloadManager, Job,
@@ -28,9 +29,13 @@ STAGE_TEXT = {
     "Saving game details": "Saving game details…",
     "Cancelling": "Cancelling…",
 }
-STATUS_COLORS = {
-    DONE: "#4caf50", FAILED: "#f44336", CANCELLED: "#888888",
-    SKIPPED: "#888888", RUNNING: "#2196f3",
+# Finished, cancelled and skipped jobs use the normal text colour
+STATUS_COLORS = {FAILED: ERROR_COLOR, RUNNING: ACTIVE_COLOR}
+# status -> (icon, icon colour role)
+STATUS_ICONS = {
+    QUEUED: ("clock", "muted"), RUNNING: ("download", "accent"), DONE: ("circle-check", "text"),
+    FAILED: ("warning", "accent"), CANCELLED: ("x", "muted"), SKIPPED: ("circle-check", "muted"),
+    "warning": ("warning", "accent"),
 }
 KIND_LABEL = {EXTRAS: "Artwork & details: ", BIOS: "BIOS: "}
 
@@ -46,7 +51,7 @@ def job_status_text(job: Job, manager: DownloadManager, position: int = 0) -> st
             text += "…"
         return text
     if job.status == DONE:
-        return job.message + (" ⚠" if job.warning else "")
+        return job.message
     if job.status == FAILED:
         return f"Failed: {job.message}"
     return job.message  # cancelled / skipped
@@ -61,18 +66,29 @@ def format_size(size: int) -> str:
 
 
 class DownloadsPanel(QWidget):
+    close_requested = pyqtSignal()
+
     def __init__(self, manager: DownloadManager, parent=None):
         super().__init__(parent)
+        self.setObjectName("DownloadsPanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.manager = manager
         self._items: Dict[int, QTreeWidgetItem] = {}
         self._status: Dict[int, str] = {}  # last status shown, per job id
         self._queued = 0  # how many jobs are waiting, kept up to date in _refresh
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setContentsMargins(24, 12, 24, 14)
+        layout.setSpacing(10)
 
         top = QHBoxLayout()
+        top.setSpacing(8)
+        title = QLabel("Downloads")
+        title.setProperty("role", "section")
+        top.addWidget(title)
+        top.addSpacing(8)
         self.summary = QLabel("No downloads")
+        self.summary.setProperty("role", "muted")
         top.addWidget(self.summary)
         self.overall = QProgressBar()
         self.overall.setMaximumWidth(260)
@@ -88,7 +104,14 @@ class DownloadsPanel(QWidget):
         self.clear_btn = QPushButton("Clear Finished")
         self.clear_btn.clicked.connect(self.manager.clear_finished)
         for b in (self.cancel_selected_btn, self.cancel_all_btn, self.retry_btn, self.clear_btn):
+            b.setAutoDefault(False)
             top.addWidget(b)
+        close_btn = QToolButton()
+        close_btn.setIcon(theme.icon("x", "muted"))
+        close_btn.setIconSize(QSize(16, 16))
+        close_btn.setToolTip("Hide downloads")
+        close_btn.clicked.connect(self.close_requested.emit)
+        top.addWidget(close_btn)
         layout.addLayout(top)
 
         self.tree = QTreeWidget()
@@ -151,8 +174,10 @@ class DownloadsPanel(QWidget):
         item.setText(COL_STATUS, job_status_text(job, self.manager, position))
         color = STATUS_COLORS.get(job.status)
         if job.status == DONE and job.warning:
-            color = "#f90"
+            color = ERROR_COLOR
         set_text_color(item, COL_STATUS, color)
+        set_item_icon(item, COL_STATUS, *STATUS_ICONS.get(
+            "warning" if job.status == DONE and job.warning else job.status, (None,)))
         tip = job.message
         if job.warning:
             tip = f"{tip}\n{job.warning}" if tip else job.warning

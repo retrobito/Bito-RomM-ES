@@ -14,6 +14,7 @@ from pathlib import Path
 from app_info import APP_NAME, APP_AUTHOR, APP_DOMAIN
 from config.settings import AppSettings
 from ui.main_window import MainWindow
+from ui.theme import theme
 
 
 def app_icon_path() -> Path:
@@ -40,7 +41,8 @@ def main():
     
     # Set macOS-specific attributes
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
-    app.setStyle("macos")
+    # Colours, typeface and icons (follows the system's light/dark setting)
+    theme.setup(app)
     
     # Load settings
     settings = AppSettings()

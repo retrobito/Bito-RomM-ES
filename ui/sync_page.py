@@ -11,7 +11,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from api.romm_client import RomMClient
 from config.settings import AppSettings
 from sync.save_manager import SaveManager, SyncDirection
-from ui.widgets import NoticeBar
+from ui.widgets import NoticeBar, page_header
 from ui import threads
 
 
@@ -63,11 +63,10 @@ class SyncPage(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(32, 20, 32, 20)
+        layout.setSpacing(12)
 
-        title = QLabel("Sync Saves")
-        title.setStyleSheet("font-size: 18px; font-weight: bold;")
-        layout.addWidget(title)
+        page_header(layout, "Sync Saves")
 
         self.notice = NoticeBar()
         layout.addWidget(self.notice)

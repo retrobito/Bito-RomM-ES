@@ -183,5 +183,52 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(b.bios_folder, "")
 
 
+
+class FolderMappingTests(unittest.TestCase):
+    """Status of each platform's local folder (Platform Directory Mapping)"""
+
+    def test_esde_folder_that_exists(self):
+        from platforms.profiles import EXISTS, folder_status
+        status = folder_status("amstradcpc", "amstradcpc", {"amstradcpc"}, [], case_insensitive=False)
+        self.assertEqual(status["kind"], EXISTS)
+        self.assertEqual(status["system"], "Amstrad CPC")
+
+    def test_esde_folder_created_on_first_download(self):
+        from platforms.profiles import NEW, folder_status
+        self.assertEqual(folder_status("amstradcpc", "amstradcpc", set(), [], False)["kind"], NEW)
+
+    def test_chosen_folder_es_de_does_not_know(self):
+        from platforms.profiles import NOT_ESDE, folder_status
+        status = folder_status("Amstrad CPC", "amstradcpc", {"Amstrad CPC"}, [], False)
+        self.assertEqual(status["kind"], NOT_ESDE)
+        self.assertTrue(status["exists"])
+
+    def test_default_without_es_de_system_is_not_a_warning(self):
+        # A custom platform has no ES-DE folder; only a user's own choice warns
+        from platforms.profiles import NEW, folder_status
+        self.assertEqual(folder_status("mycustom", "mycustom", set(), [], False)["kind"], NEW)
+
+    def test_shared_folder(self):
+        from platforms.profiles import DUPLICATE, folder_status
+        self.assertEqual(folder_status("megadrive", "megadrive", set(), ["Sega Genesis"], False)["kind"],
+                         DUPLICATE)
+
+    def test_capitals_only_matter_on_linux(self):
+        from platforms.profiles import EXISTS, NOT_ESDE, folder_key, folder_status
+        mac_existing = {folder_key("AmstradCPC", True)}
+        self.assertEqual(folder_status("AmstradCPC", "amstradcpc", mac_existing, [], True)["kind"], EXISTS)
+        self.assertEqual(folder_status("AmstradCPC", "amstradcpc", {"AmstradCPC"}, [], False)["kind"],
+                         NOT_ESDE)
+
+    def test_local_folders_lists_only_visible_folders(self):
+        from platforms.profiles import local_folders
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("snes", "Amiga", ".hidden"):
+                (Path(tmp) / name).mkdir()
+            (Path(tmp) / "readme.txt").write_text("x")
+            self.assertEqual(local_folders(tmp), ["Amiga", "snes"])
+            self.assertEqual(local_folders(str(Path(tmp) / "missing")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

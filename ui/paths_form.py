@@ -5,6 +5,8 @@ Folder settings form, shared by the setup wizard and the Settings dialog.
 from pathlib import Path
 from typing import Optional
 
+from PyQt6.QtCore import pyqtSignal
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLineEdit, QPushButton, QLabel, QFileDialog, QCheckBox
@@ -19,7 +21,7 @@ from ui.widgets import section as _section, wide_line_edit, align_labels
 def _hint(text: str) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet("color: gray; font-size: 11px;")
+    label.setProperty("role", "hint")
     return label
 
 
@@ -33,6 +35,8 @@ def _same_folder(a: str, b: str) -> bool:
 class PathsForm(QWidget):
     """ROMs and BIOS folders, ES-DE media, and emulator-specific folders"""
 
+    roms_folder_changed = pyqtSignal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.detector = EmulatorDetector()
@@ -44,7 +48,7 @@ class PathsForm(QWidget):
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("color: gray;")
+        self.status_label.setProperty("role", "muted")
         layout.addWidget(self.status_label)
 
         forms = []
@@ -129,6 +133,8 @@ class PathsForm(QWidget):
         h.addWidget(edit, 1)
         h.addWidget(browse)
         self._fields[key] = edit
+        if key == "roms":
+            edit.textChanged.connect(lambda text: self.roms_folder_changed.emit(text.strip()))
         return row
 
     def _browse(self, edit: QLineEdit, title: str):

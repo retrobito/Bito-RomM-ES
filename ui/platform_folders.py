@@ -1,22 +1,27 @@
 """
-Table of RomM platforms and the ROM folder each one downloads into.
-Shared by the setup wizard and the Settings dialog.
+Platform directory mapping: which folder inside the ROMs folder each RomM
+platform downloads into. Shared by the setup wizard and Settings.
+
+Each platform starts on the folder ES-DE expects (e.g. amstradcpc), which is
+used if it exists and created on the first download if it doesn't. Users of
+another frontend can pick any folder already in their ROMs folder.
 """
 
 from typing import Dict, List
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+    QAbstractItemView, QComboBox, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from api.romm_client import RomMClient
-from platforms.profiles import default_folder, esde_system_name
+from platforms.profiles import (
+    DUPLICATE, EXISTS, NOT_ESDE, default_folder, folder_key, folder_status, local_folders,
+)
 from ui import threads
-from ui.widgets import set_text_color
+from ui.widgets import ERROR_COLOR, NoticeBar, set_item_icon, set_text_color
 
-COL_NAME, COL_SLUG, COL_FOLDER, COL_ESDE = range(4)
+COL_NAME, COL_FOLDER, COL_STATUS = range(3)
 
 
 class FetchPlatformsThread(QThread):
@@ -36,155 +41,219 @@ class FetchPlatformsThread(QThread):
 
 
 class PlatformFoldersTable(QWidget):
-    """Editable RomM platform -> ROM folder table. Only changes are stored."""
+    """RomM platform -> local folder table. Only changes from the default are stored."""
 
     refresh_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._defaults: Dict[str, str] = {}
+        self._platforms: List[dict] = []
+        self._slugs: List[str] = []           # per row
+        self._names: Dict[str, str] = {}      # slug -> platform name
+        self._defaults: Dict[str, str] = {}   # slug -> ES-DE folder
+        self._values: Dict[str, str] = {}     # slug -> chosen folder
         # Overrides for platforms not in the current list, kept as they are
         self._other_overrides: Dict[str, str] = {}
-        self._loading = False
+        self._roms_folder = ""
+        self._existing: List[str] = []
         self._thread = None
+        self._rescan = QTimer(self)
+        self._rescan.setSingleShot(True)
+        self._rescan.timeout.connect(self._rebuild_rows)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(0, 16, 0, 0)
+        layout.setSpacing(10)
 
         info = QLabel(
-            "Each platform downloads into a folder inside your ROMs folder. The defaults "
-            "are ES-DE's system names. Change one only if your setup uses a different name."
+            "Each RomM platform downloads into a folder inside your ROMs folder. It starts "
+            "on the folder ES-DE expects, and uses it if it's already there. If you use "
+            "another frontend, choose one of your own folders instead."
         )
         info.setWordWrap(True)
         layout.addWidget(info)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Platform", "RomM slug", "Folder", "ES-DE system"])
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_SLUG, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(COL_FOLDER, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_ESDE, QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSortingEnabled(False)
-        self.table.itemChanged.connect(self._on_item_changed)
-        layout.addWidget(self.table)
-
-        row = QHBoxLayout()
-        self.refresh_btn = QPushButton("Refresh from RomM")
-        self.refresh_btn.clicked.connect(self.refresh_requested.emit)
-        row.addWidget(self.refresh_btn)
-        reset_btn = QPushButton("Reset Selected to Default")
-        reset_btn.clicked.connect(self._reset_selected)
-        row.addWidget(reset_btn)
         self.status_label = QLabel("")
-        row.addWidget(self.status_label, 1)
-        layout.addLayout(row)
+        self.status_label.setProperty("role", "muted")
+        self.status_label.hide()
+        layout.addWidget(self.status_label)
+        # Loading problems, with Try Again (refresh_requested) when it helps
+        self.notice = NoticeBar()
+        layout.addWidget(self.notice)
+
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Platform", "Local Folder", "Status"])
+        header = self.table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(COL_FOLDER, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(COL_FOLDER, 230)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSortingEnabled(False)
+        layout.addWidget(self.table, 1)
+
+        note = QLabel("Changing a folder doesn't move games you've already downloaded; "
+                      "they stay where they are.")
+        note.setProperty("role", "hint")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
 
     # Loading
+
+    def set_roms_folder(self, path: str, rescan: bool = False):
+        """
+        The ROMs folder whose folders are offered (may change while editing).
+        rescan: look at its folders again even if the path is the same.
+        """
+        if path != self._roms_folder or rescan:
+            self._roms_folder = path
+            self._rescan.start(300)  # it may be being typed
 
     def fetch(self, url: str, api_key: str, overrides: Dict[str, str]):
         """Load platforms from RomM in the background"""
         if self._thread and self._thread.isRunning():
             return
         current = self.overrides() if self.table.rowCount() else overrides
-        self.refresh_btn.setEnabled(False)
-        self.status_label.setText("Loading platforms…")
+        self.notice.hide()
+        self._set_status("Loading platforms…")
         self._thread = FetchPlatformsThread(url, api_key)
         self._thread.loaded.connect(lambda p: self._on_loaded(p, current))
         self._thread.failed.connect(lambda e: self._on_failed(e, current))
         threads.start(self._thread)
 
+    def _set_status(self, text: str):
+        self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
+
+    def show_problem(self, text: str, retry: bool = False):
+        """Show why the platforms can't be loaded, with Try Again if retrying could help"""
+        actions = [("Try Again", self.refresh_requested.emit)] if retry else None
+        self.notice.show_notice(text, "error", actions=actions, dismiss=None)
+
     def _on_loaded(self, platforms: list, overrides: Dict[str, str]):
-        self.refresh_btn.setEnabled(True)
-        self.status_label.setText(f"{len(platforms)} platforms")
+        self._set_status("")
         self.set_platforms(platforms, overrides)
 
     def _on_failed(self, error: str, overrides: Dict[str, str]):
-        self.refresh_btn.setEnabled(True)
-        self.status_label.setText(f"Couldn't load platforms: {error}")
+        self._set_status("")
+        self.show_problem(f"Couldn't load the platforms from RomM: {error}", retry=True)
         if not self.table.rowCount() and overrides:
             # Still let the user see and edit the folders they changed
             self.set_platforms([{"slug": s, "name": s} for s in overrides], overrides)
 
     def set_platforms(self, platforms: List[dict], overrides: Dict[str, str]):
-        self._loading = True
-        self._defaults.clear()
         platforms = sorted(platforms, key=lambda p: (p.get("display_name") or
                                                      p.get("custom_name") or
                                                      p.get("name") or "").lower())
+        self._platforms = platforms
+        self._slugs = []
+        self._names.clear()
+        self._defaults.clear()
+        self._values.clear()
         listed = {p.get("slug") or p.get("fs_slug") or "" for p in platforms}
         self._other_overrides = {k: v for k, v in overrides.items() if k not in listed}
-        self.table.setRowCount(len(platforms))
-        for i, p in enumerate(platforms):
+        for p in platforms:
             slug = p.get("slug") or p.get("fs_slug") or ""
-            default = default_folder(slug, p.get("fs_slug"))
-            self._defaults[slug] = default
-            name = p.get("display_name") or p.get("custom_name") or p.get("name") or slug
+            self._slugs.append(slug)
+            self._names[slug] = p.get("display_name") or p.get("custom_name") or p.get("name") or slug
+            self._defaults[slug] = default_folder(slug, p.get("fs_slug"))
+            self._values[slug] = overrides.get(slug) or self._defaults[slug]
+        self._rebuild_rows()
 
-            name_item = QTableWidgetItem(name)
-            name_item.setFlags(name_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            name_item.setData(Qt.ItemDataRole.UserRole, slug)
-            self.table.setItem(i, COL_NAME, name_item)
+    # Rows
 
-            slug_item = QTableWidgetItem(slug)
-            slug_item.setFlags(slug_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, COL_SLUG, slug_item)
+    def _rebuild_rows(self):
+        """(Re)create every row, e.g. after the ROMs folder changed"""
+        self._existing = local_folders(self._roms_folder)
+        self.table.setRowCount(len(self._slugs))
+        for row, slug in enumerate(self._slugs):
+            name_item = QTableWidgetItem(self._names[slug])
+            name_item.setToolTip(f"RomM platform: {slug}")
+            self.table.setItem(row, COL_NAME, name_item)
+            self.table.setItem(row, COL_STATUS, QTableWidgetItem())
+            self._set_folder_widget(row, slug)
+        self._update_statuses()
 
-            self.table.setItem(i, COL_FOLDER, QTableWidgetItem(overrides.get(slug) or default))
+    def _set_folder_widget(self, row: int, slug: str):
+        combo = QComboBox()
+        combo.setToolTip("Folder inside your ROMs folder")
+        default, value = self._defaults[slug], self._values[slug]
+        combo.addItem(default, default)
+        seen = {folder_key(default)}
+        if folder_key(value) not in seen and folder_key(value) not in {
+                folder_key(f) for f in self._existing}:
+            combo.addItem(value, value)  # saved earlier, not created yet
+            seen.add(folder_key(value))
+        others = [f for f in self._existing if folder_key(f) not in seen]
+        if others:
+            combo.insertSeparator(combo.count())
+            for folder in others:
+                combo.addItem(folder, folder)
+        index = next((i for i in range(combo.count())
+                      if isinstance(combo.itemData(i), str)
+                      and folder_key(combo.itemData(i)) == folder_key(value)), 0)
+        combo.setCurrentIndex(index)
+        combo.activated.connect(lambda i, s=slug, c=combo: self._on_chosen(s, c, i))
+        self.table.setCellWidget(row, COL_FOLDER, combo)
 
-            esde_item = QTableWidgetItem()
-            esde_item.setFlags(esde_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, COL_ESDE, esde_item)
-            self._update_row(i)
-        self._loading = False
+    def _row_of(self, slug: str) -> int:
+        return self._slugs.index(slug)
 
-    # Editing
+    def _on_chosen(self, slug: str, combo: QComboBox, index: int):
+        data = combo.itemData(index)
+        if isinstance(data, str):
+            self._values[slug] = data
+            self._update_statuses()
 
-    def _on_item_changed(self, item: QTableWidgetItem):
-        if not self._loading and item.column() == COL_FOLDER:
-            self._update_row(item.row())
+    def _update_statuses(self):
+        existing = {folder_key(f) for f in self._existing}
+        users: Dict[str, List[str]] = {}
+        for slug in self._slugs:
+            users.setdefault(folder_key(self._values[slug]), []).append(slug)
+        for row, slug in enumerate(self._slugs):
+            folder = self._values[slug]
+            others = [self._names[s] for s in users[folder_key(folder)] if s != slug]
+            status = folder_status(folder, self._defaults[slug], existing, others)
+            self._show_status(row, folder, status, others)
 
-    def _update_row(self, row: int):
-        slug = self.table.item(row, COL_NAME).data(Qt.ItemDataRole.UserRole)
-        folder_item = self.table.item(row, COL_FOLDER)
-        folder = folder_item.text().strip()
-        changed = bool(folder) and folder != self._defaults.get(slug)
-
-        font = folder_item.font()
-        font.setBold(changed)
-        was_loading = self._loading
-        self._loading = True
-        folder_item.setFont(font)
-        folder_item.setToolTip("Changed from the default "
-                               f"({self._defaults.get(slug)})" if changed else "Default")
-
-        esde_item = self.table.item(row, COL_ESDE)
-        full_name = esde_system_name(folder or self._defaults.get(slug, ""))
-        if full_name:
-            esde_item.setText(f"✓ {full_name}")
-            set_text_color(esde_item, None, None)
-            esde_item.setToolTip("")
+    def _show_status(self, row: int, folder: str, status: dict, others: List[str]):
+        item = self.table.item(row, COL_STATUS)
+        kind, system = status["kind"], status["system"]
+        where = ("The folder is already in your ROMs folder." if status["exists"] else
+                 "It will be created when you download the first game.")
+        if kind == DUPLICATE:
+            text, icon, role, color = f"Also used by {', '.join(others)}", "warning", "accent", ERROR_COLOR
+            tip = "Games from these platforms would be mixed in one folder. " + where
+        elif kind == NOT_ESDE:
+            text, icon, role, color = "Not an ES-DE folder", "warning", "accent", ERROR_COLOR
+            tip = ("ES-DE won't show games from this folder unless you've added it as "
+                   "a custom system. " + where)
+        elif kind == EXISTS:
+            text, icon, role, color = "Folder exists", "circle-check", "text", None
+            tip = where
         else:
-            esde_item.setText("⚠ Not an ES-DE system")
-            set_text_color(esde_item, None, "#d08000")
-            esde_item.setToolTip("ES-DE won't show games from this folder "
-                                 "unless you've added it as a custom system.")
-        self._loading = was_loading
-
-    def _reset_selected(self):
-        rows = {i.row() for i in self.table.selectedItems()}
-        for row in rows:
-            slug = self.table.item(row, COL_NAME).data(Qt.ItemDataRole.UserRole)
-            self.table.item(row, COL_FOLDER).setText(self._defaults.get(slug, slug))
+            text, icon, role, color = "New folder, created on first download", "folder", "muted", None
+            tip = where
+        if system:
+            tip += f"\nES-DE system: {system}"
+        elif kind not in (NOT_ESDE, DUPLICATE):
+            tip += "\nES-DE has no system for this platform."
+        item.setText(text)
+        item.setToolTip(tip)
+        set_item_icon(item, None, icon, role)
+        set_text_color(item, None, color)
 
     def overrides(self) -> Dict[str, str]:
         """Folders the user changed from the default (RomM slug -> folder)"""
         result = dict(self._other_overrides)
-        for row in range(self.table.rowCount()):
-            slug = self.table.item(row, COL_NAME).data(Qt.ItemDataRole.UserRole)
-            folder = self.table.item(row, COL_FOLDER).text().strip().strip("/")
+        for slug in self._slugs:
+            folder = self._values[slug].strip().strip("/")
             if folder and folder != self._defaults.get(slug):
                 result[slug] = folder
         return result
