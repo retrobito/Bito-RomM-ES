@@ -284,10 +284,12 @@ TEXT = {
     "Light": "Claro",
     "Language": "Idioma",
     "Language:": "Idioma:",
-    "Auto uses your system's language if it's English or Spanish, otherwise English. "
-    "A new language is used after {app} restarts.":
-        "Automático usa el idioma de tu sistema si es inglés o español; si no, inglés. "
-        "El nuevo idioma se aplica cuando {app} se reinicia.",
+    "Auto uses your system's language if it's English or Spanish, otherwise English.":
+        "Automático usa el idioma de tu sistema si es inglés o español; si no, inglés.",
+    "Changing the language requires restarting {app}. "
+    "Choose the language you want, then click Save.":
+        "Para cambiar el idioma, hay que reiniciar {app}. "
+        "Elige el idioma que quieras y haz clic en Guardar.",
 
     # Folders form
     "Library": "Biblioteca",

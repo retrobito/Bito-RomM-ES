@@ -142,11 +142,15 @@ class SettingsPage(QWidget):
 
         form = section(appearance_layout, tr("Language"),
                        tr("Auto uses your system's language if it's English or Spanish, "
-                          "otherwise English. A new language is used after {app} restarts.",
-                          app=APP_NAME))
+                          "otherwise English."))
         self.language_choice = SegmentedControl(
             [(AUTO, tr("Auto"))] + list(LANGUAGE_NAMES.items()))
         form.addRow(tr("Language:"), self.language_choice)
+        restart_note = StatusText()
+        restart_note.set_status(
+            tr("Changing the language requires restarting {app}. "
+               "Choose the language you want, then click Save.", app=APP_NAME), "info")
+        form.addRow("", restart_note)
         align_labels([theme_form, form])
         appearance_layout.addStretch()
         tabs.addTab(appearance_tab, tr("Appearance"))
