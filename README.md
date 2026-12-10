@@ -88,6 +88,7 @@ To build the app yourself, run `./build.sh`. The app ends up in `dist/BitoRomMES
 - All trademarks, game titles and cover art belong to their respective owners and are used only to describe or show functionality.
 - BitoRomMES only talks to the RomM server you set up. It doesn't collect or send any data anywhere else.
 - BitoRomMES writes files into your ROMs, BIOS and ES-DE folders, including ES-DE's gamelists. Back up those folders before you start, especially if you've edited your gamelists by hand.
+- This was made with a ton of help from Claude Code. It's a fairly simple app, but full disclosure.
 - This software is provided "as is", without warranty of any kind. See the [license](LICENSE) for details.
 
 ## License
