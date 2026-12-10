@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
         self.sync_btn.setToolTip("Sync Saves isn't available yet")
         self.sync_btn.setCursor(Qt.CursorShape.ArrowCursor)
         self.downloads_btn = self._top_button("Downloads", "download", "Show the download queue")
-        self.downloads_btn.clicked.connect(self._show_downloads_page)
+        self.downloads_btn.clicked.connect(self._toggle_downloads_page)
         for button in (self.bios_btn, self.sync_btn, self.downloads_btn):
             bar.addWidget(button)
         bar.addStretch()
@@ -444,6 +444,7 @@ class MainWindow(QMainWindow):
         self.settings_page.closed.connect(self._close_settings)
         self.pages.addWidget(self.settings_page)
         self._page_before_settings = self.game_browser
+        self._page_before_downloads = self.game_browser
         self.pages.currentChanged.connect(lambda _i: self._update_nav())
 
         column.addWidget(self.pages, 1)
@@ -574,8 +575,12 @@ class MainWindow(QMainWindow):
         self._show_page(self.settings_page)
 
     def _close_settings(self):
-        self.pages.setCurrentWidget(self._page_before_settings)
-        if self._page_before_settings is self.game_browser:
+        self._return_to(self._page_before_settings)
+
+    def _return_to(self, page):
+        """Go back to a page the user left, as they left it"""
+        self.pages.setCurrentWidget(page)
+        if page is self.game_browser:
             self._fill_library_list()  # show the selection again
         self._update_nav()
 
@@ -606,7 +611,16 @@ class MainWindow(QMainWindow):
         self._show_page(self.sync_page)
 
     def _show_downloads_page(self):
+        if self.pages.currentWidget() is not self.downloads_page:
+            self._page_before_downloads = self.pages.currentWidget()
         self._show_page(self.downloads_page)
+
+    def _toggle_downloads_page(self):
+        """The Downloads button opens the queue, and a second click goes back"""
+        if self.pages.currentWidget() is self.downloads_page:
+            self._return_to(self._page_before_downloads)
+        else:
+            self._show_downloads_page()
     
     def closeEvent(self, event):
         """Clean up when window closes"""
