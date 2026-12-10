@@ -7,10 +7,10 @@ shown in a NoticeBar inside the window.
 
 from typing import Callable, List, Optional, Tuple
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QButtonGroup, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidgetItem, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -245,3 +245,41 @@ def align_labels(forms) -> None:
         label.setMinimumWidth(width)
         if isinstance(label, QLabel):
             label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+
+class SegmentedControl(QWidget):
+    """A row of joined buttons, exactly one of them chosen. Emits changed(key)."""
+
+    changed = pyqtSignal(str)
+
+    def __init__(self, options: List[Tuple[str, str]], parent=None):
+        """options: (key, label) pairs, in order"""
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._group = QButtonGroup(self)
+        self._buttons = {}
+        for i, (key, label) in enumerate(options):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setAutoDefault(False)
+            position = "first" if i == 0 else "last" if i == len(options) - 1 else "middle"
+            button.setProperty("segment", position)
+            button.clicked.connect(lambda _checked, k=key: self.changed.emit(k))
+            self._group.addButton(button)
+            self._buttons[key] = button
+            layout.addWidget(button)
+        layout.addStretch()
+
+    def value(self) -> str:
+        for key, button in self._buttons.items():
+            if button.isChecked():
+                return key
+        return ""
+
+    def set_value(self, key: str) -> None:
+        """Choose an option without emitting changed"""
+        button = self._buttons.get(key)
+        if button is not None:
+            button.setChecked(True)

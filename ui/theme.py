@@ -5,8 +5,9 @@ The app's look: three brand colours, the Recursive typeface, and one icon set.
     brown  #333332  background in dark mode, text in light mode
     cream  #F4ECD8  text in dark mode, background in light mode
 
-Every other shade is a mix of these. The app follows the system's light or
-dark setting and switches live when it changes.
+Every other shade is a mix of these. By default the app follows the system's
+light or dark setting and switches live when it changes; the Theme setting
+can also pin it to dark or light (theme.set_mode).
 
 Widgets style themselves with properties the stylesheet below knows about,
 rather than hard-coded colours, so they follow the theme:
@@ -148,16 +149,18 @@ class _WheelGuard(QObject):
 
 
 class Theme(QObject):
-    """The current colours; emits changed when the system switches light/dark"""
+    """The current colours; emits changed when switching between light and dark"""
 
     changed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
         self.dark = True
+        self.mode = "auto"  # auto (follow the system), dark, or light
         self.tokens = _tokens(True)
         self._images = Path(tempfile.mkdtemp(prefix="bito-romm-es-theme-"))
         self._app: Optional[QApplication] = None
+        self._applied: Optional[bool] = None  # the scheme last applied to the app
 
     # Lookups
 
@@ -190,13 +193,37 @@ class Theme(QObject):
         hints.colorSchemeChanged.connect(lambda _scheme: self.apply())
         self.apply()
 
+    def set_mode(self, mode: str) -> None:
+        """auto follows the system; dark or light keeps the app in that mode"""
+        if mode not in ("auto", "dark", "light"):
+            mode = "auto"
+        if mode == self.mode:
+            return
+        self.mode = mode
+        hints = QGuiApplication.styleHints()
+        if hasattr(hints, "setColorScheme"):
+            # Qt 6.8+: also switches native parts (macOS title bar, menus).
+            # Emits colorSchemeChanged when the result differs, which applies.
+            hints.setColorScheme({
+                "dark": Qt.ColorScheme.Dark,
+                "light": Qt.ColorScheme.Light,
+            }.get(mode, Qt.ColorScheme.Unknown))
+        self.apply()
+
     def apply(self) -> None:
-        scheme = QGuiApplication.styleHints().colorScheme()
-        self.dark = scheme != Qt.ColorScheme.Light
+        if self.mode == "auto":
+            scheme = QGuiApplication.styleHints().colorScheme()
+            dark = scheme != Qt.ColorScheme.Light
+        else:
+            dark = self.mode == "dark"
+        if dark == self._applied:
+            return  # already showing this scheme
+        self.dark = dark
         self.tokens = _tokens(self.dark)
         app = self._app
         if app is None:
             return
+        self._applied = dark
         app.setPalette(self._palette())
         app.setStyleSheet(self._stylesheet())
         for widget in app.allWidgets():
@@ -360,6 +387,14 @@ QPushButton[nav="true"]:checked {{
 }}
 QPushButton[nav="true"]:checked:hover {{ background: {t['selected_hover']}; }}
 QPushButton[nav="true"][small="true"] {{ font-size: 14px; padding: 7px 12px; }}
+
+/* Segmented control: a row of checkable buttons joined together */
+QPushButton[segment] {{ border-radius: 0; padding: 6px 18px; margin: 0; }}
+QPushButton[segment="first"] {{ border-top-left-radius: 7px; border-bottom-left-radius: 7px; }}
+QPushButton[segment="last"] {{ border-top-right-radius: 7px; border-bottom-right-radius: 7px; }}
+QPushButton[segment="middle"], QPushButton[segment="last"] {{ border-left: none; }}
+QPushButton[segment]:checked {{ background: {t['selected']}; font-weight: 600; }}
+QPushButton[segment]:checked:hover {{ background: {t['selected_hover']}; }}
 
 /* Sidebar */
 QWidget#Sidebar {{ background: {t['sidebar']}; }}
