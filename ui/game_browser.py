@@ -8,9 +8,11 @@ from typing import Optional
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
-    QLabel, QFrame, QMenu, QToolButton, QPushButton
+    QLabel, QFrame, QMenu, QToolButton, QPushButton, QApplication
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect, QRectF, QPointF, QSize
+from PyQt6.QtCore import (
+    Qt, QThread, pyqtSignal, QTimer, QRect, QRectF, QPointF, QSize, QEvent, QObject
+)
 from PyQt6.QtGui import QPixmap, QImage, QPainter, QPainterPath, QColor, QPen, QActionGroup
 
 from api.romm_client import RomMClient, RomMError
@@ -121,8 +123,14 @@ class CoverView(QWidget):
         self.progress: Optional[float] = None  # 0..1 while downloading, -1 when unknown
         self._hover = False
         self._hover_button = False
+        self.selected = False  # its details are open in the drawer
 
     # State
+
+    def set_selected(self, selected: bool) -> None:
+        if selected != self.selected:
+            self.selected = selected
+            self.update()
 
     def set_image(self, image: Optional[QImage]) -> None:
         if image is not None and image.height() > self.MAX_IMAGE_HEIGHT:
@@ -164,9 +172,12 @@ class CoverView(QWidget):
         self._hover = self._hover_button = False
         self.update()
 
+    def is_on_button(self, pos: QPointF) -> bool:
+        """Whether this point (in the cover's coordinates) is on the download button"""
+        return self._button_visible() and self._button_rect().contains(pos)
+
     def mousePressEvent(self, event):
-        if (event.button() == Qt.MouseButton.LeftButton and self._button_visible()
-                and self._button_rect().contains(event.position())):
+        if event.button() == Qt.MouseButton.LeftButton and self.is_on_button(event.position()):
             event.accept()
             self.download_clicked.emit()
             return
@@ -236,6 +247,11 @@ class CoverView(QWidget):
                                  QColor(CREAM))
 
         painter.setClipping(False)
+        if self.selected:
+            pen = QPen(theme.qcolor("accent"), 3)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), self.RADIUS - 1, self.RADIUS - 1)
         if self.downloaded:
             size = self.BADGE
             badge = QRectF(rect.width() - self.MARGIN - size, self.MARGIN, size, size)
@@ -357,6 +373,13 @@ class GameCard(QWidget):
         """Check if this card needs its cover loaded"""
         return not self.cover_loaded and not self.cover_loading
     
+    def set_selected(self, selected: bool) -> None:
+        self.cover.set_selected(selected)
+
+    def opens_detail_at(self, global_pos: QPointF) -> bool:
+        """Whether a click here opens the game's details (not its download button)"""
+        return not self.cover.is_on_button(self.cover.mapFromGlobal(global_pos))
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.rom)
@@ -444,6 +467,22 @@ class MenuButton(QToolButton):
         painter.drawPixmap(QPointF(self.width() - 22, (self.height() - 14) / 2), chevron)
 
 
+class _OutsideClickWatcher(QObject):
+    """
+    While the detail drawer is open, closes it on a click anywhere except the
+    drawer itself and the game cards (a card click shows or toggles its game).
+    """
+
+    def __init__(self, browser: "GameBrowser"):
+        super().__init__(browser)
+        self.browser = browser
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+            self.browser._on_press_while_open(obj, event.globalPosition())
+        return False
+
+
 class GameBrowser(QWidget):
     """Main game browsing widget with lazy loading"""
     
@@ -459,6 +498,8 @@ class GameBrowser(QWidget):
         self._fetch_generation = 0  # ignore results from superseded fetches
         self.max_concurrent_loads = 6
         self.sort_key = "shelf"
+        self._selected_card: Optional[GameCard] = None
+        self._outside_click_watcher = _OutsideClickWatcher(self)
         
         self._setup_ui()
         
@@ -678,6 +719,7 @@ class GameBrowser(QWidget):
         self.active_loaders.clear()
         
         self.cards.clear()
+        self._selected_card = None
         self.grid_widget.clear()
     
     def _populate_grid(self, roms: list):
@@ -708,13 +750,44 @@ class GameBrowser(QWidget):
         self._apply_sort()
     
     def _on_game_clicked(self, rom: dict):
-        """Show game detail panel"""
+        """Show this game's details; clicking the game shown again closes them"""
+        if self.detail_widget.isVisible() and self.detail_widget.rom_id == rom.get("id"):
+            self._hide_detail()
+            return
         self.detail_widget.set_game(rom)
-        self.detail_widget.show()
+        self._select_card(self.cards.get(rom.get("id")))
+        if not self.detail_widget.isVisible():
+            self.detail_widget.show()
+            QApplication.instance().installEventFilter(self._outside_click_watcher)
     
     def _hide_detail(self):
         """Hide detail panel"""
+        QApplication.instance().removeEventFilter(self._outside_click_watcher)
         self.detail_widget.hide()
+        self._select_card(None)
+
+    def _select_card(self, card: Optional[GameCard]) -> None:
+        if self._selected_card is not None and self._selected_card is not card:
+            try:
+                self._selected_card.set_selected(False)
+            except RuntimeError:
+                pass  # the card was already deleted with the grid
+        self._selected_card = card
+        if card is not None:
+            card.set_selected(True)
+
+    def _on_press_while_open(self, target: QWidget, global_pos) -> None:
+        """A mouse press somewhere in the app while the drawer is open"""
+        widget = target
+        while widget is not None:
+            if widget is self.detail_widget:
+                return  # inside the drawer
+            if isinstance(widget, GameCard) and widget.parent() is self.grid_widget:
+                if widget.opens_detail_at(global_pos):
+                    return  # the card's click shows, switches, or closes the details
+                break  # its download button counts as outside
+            widget = widget.parentWidget()
+        self._hide_detail()
     
     def mark_downloaded(self, rom_id: int):
         """Mark a ROM as downloaded"""
@@ -829,5 +902,6 @@ class GameBrowser(QWidget):
     
     def cleanup(self):
         """Clean up resources"""
+        QApplication.instance().removeEventFilter(self._outside_click_watcher)
         self.scroll_timer.stop()
         self.active_loaders.clear()

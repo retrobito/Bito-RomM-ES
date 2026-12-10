@@ -64,6 +64,7 @@ def _tokens(dark: bool) -> Dict[str, str]:
         "sidebar": mix("#000000", BROWN, 0.16) if dark else shade(0.05),
         "panel": mix("#000000", BROWN, 0.10) if dark else shade(0.035),
         "surface": shade(0.06 if dark else 0.045),
+        "drawer": mix("#000000", BROWN, 0.24) if dark else shade(0.09),
         "hover": shade(0.10 if dark else 0.08),
         "pressed": shade(0.16 if dark else 0.13),
         "border": shade(0.14 if dark else 0.16),
@@ -531,11 +532,11 @@ QFrame#NoticeBar QLabel {{ background: transparent; }}
 
 /* Game detail panel */
 QFrame#GameDetail {{
-    background: {t['panel']};
+    background: {t['drawer']};
     border: none;
-    border-top: 1px solid {t['border']};
+    border-top: 3px solid {t['accent']};
 }}
-QLabel#DetailCover {{ background: {t['surface']}; border-radius: 6px; color: {t['muted']}; }}
+QLabel#DetailCover {{ background: {t['bg']}; border-radius: 6px; color: {t['muted']}; }}
 """
 
 
