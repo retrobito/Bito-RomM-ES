@@ -50,5 +50,11 @@ echo "🏗️  Building macOS app..."
     ${ICON_ARGS[@]+"${ICON_ARGS[@]}"} \
     main.py
 
+# The app's languages, so macOS shows its own parts of the app (e.g. the
+# folder picker) in Spanish when the system is in Spanish
+PLIST="dist/$APP_NAME.app/Contents/Info.plist"
+plutil -remove CFBundleLocalizations "$PLIST" 2> /dev/null || true
+plutil -insert CFBundleLocalizations -json '["en", "es"]' "$PLIST"
+
 echo "✅ Build complete!"
 echo "📍 App location: dist/$APP_NAME.app"

@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 from typing import Callable, List, Optional, Set, Tuple
 
+from i18n import tr
+
 # Cue-sheet style files that point at other files (.bin, .img, ...). When a game
 # has any of these, they are what an emulator should be given.
 SHEET_EXTENSIONS = {".cue", ".gdi", ".ccd", ".mds", ".toc"}
@@ -31,7 +33,7 @@ def safe_name(name: str) -> str:
     """
     name = (name or "").replace("\\", "/").replace("\0", "").split("/")[-1].strip()
     if name in ("", ".", ".."):
-        raise ValueError(f"Unusable file name: {name!r}")
+        raise ValueError(tr("Unusable file name: {name}", name=repr(name)))
     return name
 
 
@@ -100,7 +102,7 @@ def extract_zip(zip_path: Path, target: Path,
         for member in members:
             dest = (target / member.filename).resolve()
             if dest != root and root not in dest.parents:
-                raise ValueError(f"Zip entry outside the target folder: {member.filename}")
+                raise ValueError(tr("Zip entry outside the target folder: {name}", name=member.filename))
 
         total = sum(m.file_size for m in members)
         done = 0

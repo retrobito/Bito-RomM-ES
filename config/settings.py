@@ -60,6 +60,8 @@ DEFAULTS: Dict[str, Any] = {
     "platform_folders": {},
     # Colour scheme: "auto" follows the system, or "dark" / "light"
     "theme": "auto",
+    # Language: "auto" follows the system, or "en" / "es"
+    "language": "auto",
     "configured": False
 }
 
@@ -314,6 +316,19 @@ class AppSettings:
     @theme.setter
     def theme(self, value: str):
         self._settings["theme"] = value if value in self.THEMES else "auto"
+        self.save()
+
+    LANGUAGES = ("auto", "en", "es")
+
+    @property
+    def language(self) -> str:
+        """auto (follow the system), en, or es"""
+        value = self._settings.get("language", "auto")
+        return value if value in self.LANGUAGES else "auto"
+
+    @language.setter
+    def language(self, value: str):
+        self._settings["language"] = value if value in self.LANGUAGES else "auto"
         self.save()
 
     # Platform folders

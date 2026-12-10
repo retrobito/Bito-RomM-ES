@@ -16,6 +16,8 @@ from PyQt6.QtGui import QAction, QImage, QKeySequence, QPainter, QPainterPath, Q
 
 from app_info import APP_NAME
 from config.settings import AppSettings
+import i18n
+from i18n import ntr, tr
 from platforms.names import short_platform_name
 from api.romm_client import RomMClient, RomMError
 from ui.settings_page import SettingsPage
@@ -156,7 +158,7 @@ class SearchField(QFrame):
         self.icon.setFixedSize(16, 16)
         layout.addWidget(self.icon)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("Search library")
+        self.edit.setPlaceholderText(tr("Search library"))
         self.edit.setClearButtonEnabled(False)
         self.edit.installEventFilter(self)
         layout.addWidget(self.edit, 1)
@@ -194,6 +196,9 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.downloads = None  # set up once the app is configured
         self._quitting = False
+        self._restart_on_close = False
+        # Set when the window closed in order to restart (main.py starts the app again)
+        self.restart_requested = False
         
         self.platforms = []
         self.collections = []
@@ -267,9 +272,9 @@ class MainWindow(QMainWindow):
         menubar = self.menuBar()
         
         # File menu
-        file_menu = menubar.addMenu("File")
+        file_menu = menubar.addMenu(tr("File"))
         
-        quit_action = QAction("Quit", self)
+        quit_action = QAction(tr("Quit"), self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.setMenuRole(QAction.MenuRole.QuitRole)
         quit_action.triggered.connect(self.close)
@@ -277,20 +282,20 @@ class MainWindow(QMainWindow):
 
     def _setup_app_menus(self):
         """Menu items and shortcuts for the library"""
-        settings_action = QAction("Settings…", self)
+        settings_action = QAction(tr("Settings…"), self)
         settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
         settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         settings_action.triggered.connect(self._show_settings)
         self.menuBar().actions()[0].menu().insertAction(
             self.menuBar().actions()[0].menu().actions()[0], settings_action)
 
-        view_menu = self.menuBar().addMenu("View")
-        refresh_action = QAction("Refresh Library", self)
+        view_menu = self.menuBar().addMenu(tr("View"))
+        refresh_action = QAction(tr("Refresh Library"), self)
         refresh_action.setShortcut(QKeySequence.StandardKey.Refresh)
         refresh_action.triggered.connect(self._load_data)
         view_menu.addAction(refresh_action)
         view_menu.addSeparator()
-        downloads_action = QAction("Show Downloads", self)
+        downloads_action = QAction(tr("Show Downloads"), self)
         downloads_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
         downloads_action.triggered.connect(self._show_downloads_page)
         view_menu.addAction(downloads_action)
@@ -345,8 +350,8 @@ class MainWindow(QMainWindow):
         inner.addSpacing(12)
 
         # Platforms / Collections: which list the library shows
-        self.platforms_btn = NavButton("Platforms", "gamepad")
-        self.collections_btn = NavButton("Collections", "bookmark")
+        self.platforms_btn = NavButton(tr("Platforms"), "gamepad")
+        self.collections_btn = NavButton(tr("Collections"), "bookmark")
         group = QButtonGroup(self)
         group.setExclusive(True)
         for button, mode in ((self.platforms_btn, self.PLATFORMS),
@@ -361,7 +366,7 @@ class MainWindow(QMainWindow):
         inner.addWidget(divider())
         inner.addSpacing(16)
 
-        self.library_label = QLabel("LIBRARY")
+        self.library_label = QLabel(tr("LIBRARY"))
         self.library_label.setProperty("role", "caption")
         self.library_label.setContentsMargins(4, 0, 0, 6)
         inner.addWidget(self.library_label)
@@ -381,7 +386,7 @@ class MainWindow(QMainWindow):
         bottom.setContentsMargins(16, 8, 16, 0)
         bottom.setSpacing(8)
         bottom.addWidget(divider())
-        self.settings_btn = NavButton("Settings", "settings", small=True)
+        self.settings_btn = NavButton(tr("Settings"), "settings", small=True)
         self.settings_btn.setCheckable(True)
         self.settings_btn.clicked.connect(self._toggle_settings)
         bottom.addWidget(self.settings_btn)
@@ -401,15 +406,17 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout(top_bar)
         bar.setContentsMargins(24, 0, 24, 0)
         bar.setSpacing(6)
-        self.bios_btn = self._top_button("BIOS", "cpu", "Download BIOS files from RomM")
+        self.bios_btn = self._top_button("BIOS", "cpu", tr("Download BIOS files from RomM"))
         self.bios_btn.clicked.connect(self._show_bios_page)
-        self.sync_btn = self._top_button("Sync Saves", "sync", "Compare and sync save files with RomM")
+        self.sync_btn = self._top_button(tr("Sync Saves"), "sync",
+                                         tr("Compare and sync save files with RomM"))
         self.sync_btn.clicked.connect(self._show_sync_page)
         # Save syncing doesn't work yet, so the button is greyed out until it does
         self.sync_btn.setEnabled(False)
-        self.sync_btn.setToolTip("Sync Saves isn't available yet")
+        self.sync_btn.setToolTip(tr("Sync Saves isn't available yet"))
         self.sync_btn.setCursor(Qt.CursorShape.ArrowCursor)
-        self.downloads_btn = self._top_button("Downloads", "download", "Show the download queue")
+        self.downloads_btn = self._top_button(tr("Downloads"), "download",
+                                              tr("Show the download queue"))
         self.downloads_btn.clicked.connect(self._toggle_downloads_page)
         for button in (self.bios_btn, self.sync_btn, self.downloads_btn):
             bar.addWidget(button)
@@ -471,7 +478,7 @@ class MainWindow(QMainWindow):
     def _update_downloads_title(self):
         c = self.downloads.counts()
         left = c[QUEUED] + c[RUNNING]
-        self.downloads_btn.setText(f" Downloads ({left})" if left else " Downloads")
+        self.downloads_btn.setText(" " + (tr("Downloads ({n})", n=left) if left else tr("Downloads")))
 
     def _focus_search(self):
         self.search.edit.setFocus()
@@ -490,10 +497,10 @@ class MainWindow(QMainWindow):
         if self._library_mode == self.PLATFORMS:
             entries = [
                 ("platform", p.get("id"),
-                 short_platform_name(p.get("name") or p.get("slug") or "Unknown", p.get("slug")), p)
+                 short_platform_name(p.get("name") or p.get("slug") or tr("Unknown"), p.get("slug")), p)
                 for p in self.platforms]
         else:
-            entries = [("collection", c.get("id"), c.get("name", "Unknown"), c)
+            entries = [("collection", c.get("id"), c.get("name", tr("Unknown")), c)
                        for c in self.collections]
         for kind, key, name, data in entries:
             item = QListWidgetItem(name)
@@ -501,7 +508,7 @@ class MainWindow(QMainWindow):
             if kind == "platform":
                 count = data.get("rom_count", 0)
                 full = data.get("name") or name
-                item.setToolTip(f"{full}: {count} game{'s' if count != 1 else ''}")
+                item.setToolTip(ntr("{name}: {n} game", "{name}: {n} games", count, name=full))
             self.library_list.addItem(item)
             if self._selection == (kind, key) and self.pages.currentWidget() is self.game_browser:
                 item.setSelected(True)
@@ -551,8 +558,8 @@ class MainWindow(QMainWindow):
             self._fill_library_list()
     
     def _on_load_error(self, error: str):
-        self.notice.show_notice(f"Couldn't load your library: {error}", "error",
-                                actions=[("Try Again", self._load_data)])
+        self.notice.show_notice(tr("Couldn't load your library: {error}", error=error), "error",
+                                actions=[(tr("Try Again"), self._load_data)])
     
     def _on_search(self):
         query = self.search.edit.text().strip()
@@ -594,7 +601,13 @@ class MainWindow(QMainWindow):
         if self.pages.currentWidget() is self.bios_page:
             self.bios_page.reload()
         self._load_data()
-        self.notice.show_notice("Settings saved.", "success", dismiss=None, timeout_ms=4000)
+        if i18n.resolve(self.settings.language, i18n.system_languages()) != i18n.language():
+            self.notice.show_notice(
+                tr("Settings saved. {app} will be in the new language after it restarts.",
+                   app=APP_NAME),
+                "success", actions=[(tr("Restart Now"), self._restart)], dismiss=tr("Later"))
+        else:
+            self.notice.show_notice(tr("Settings saved."), "success", dismiss=None, timeout_ms=4000)
 
     def _show_page(self, page):
         self.pages.setCurrentWidget(page)
@@ -603,8 +616,14 @@ class MainWindow(QMainWindow):
     def _show_bios_page(self):
         self._show_page(self.bios_page)
 
-    def _quit_anyway(self):
+    def _restart(self):
+        """Close, then start again (to show a new language)"""
+        self._restart_on_close = True
+        self.close()
+
+    def _quit_anyway(self, restart: bool = False):
         self._quitting = True
+        self._restart_on_close = restart
         self.close()  # closeEvent cancels downloads and waits for them
 
     def _show_sync_page(self):
@@ -624,18 +643,32 @@ class MainWindow(QMainWindow):
     
     def closeEvent(self, event):
         """Clean up when window closes"""
+        restart, self._restart_on_close = self._restart_on_close, False
         if self.downloads is None:  # still in first-run setup
             threads.wait_all(5000)
+            self.restart_requested = restart
             event.accept()
             return
         if self.downloads.has_active() and not self._quitting:
             # Ask in the window rather than with a popup
             c = self.downloads.counts()
-            self.notice.show_notice(
-                f"{c[QUEUED] + c[RUNNING]} downloads haven't finished. If you quit now, the "
-                "current one is cancelled and nothing half-finished is left behind.",
-                "warning", actions=[("Quit Anyway", self._quit_anyway)],
-                dismiss="Keep Downloading")
+            left = c[QUEUED] + c[RUNNING]
+            if restart:
+                text = ntr("{n} download hasn't finished. If you restart now, it's "
+                           "cancelled and nothing half-finished is left behind.",
+                           "{n} downloads haven't finished. If you restart now, the "
+                           "current one is cancelled and nothing half-finished is left behind.",
+                           left)
+                action = (tr("Restart Anyway"), lambda: self._quit_anyway(restart=True))
+            else:
+                text = ntr("{n} download hasn't finished. If you quit now, it's "
+                           "cancelled and nothing half-finished is left behind.",
+                           "{n} downloads haven't finished. If you quit now, the "
+                           "current one is cancelled and nothing half-finished is left behind.",
+                           left)
+                action = (tr("Quit Anyway"), self._quit_anyway)
+            self.notice.show_notice(text, "warning", actions=[action],
+                                    dismiss=tr("Keep Downloading"))
             self.raise_()
             self.activateWindow()
             event.ignore()
@@ -643,4 +676,5 @@ class MainWindow(QMainWindow):
         self.game_browser.cleanup()
         self.downloads.shutdown(5000)
         threads.wait_all(5000)
+        self.restart_requested = restart
         event.accept()

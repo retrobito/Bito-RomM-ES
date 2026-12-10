@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from api.romm_client import DownloadCancelled, RomMClient, RomMError, is_multi_file
+from i18n import lower_first, tr
 from config.settings import AppSettings
 from platforms.bios import BiosPlan, plan_bios
 from platforms.profiles import system_extensions
@@ -49,14 +50,14 @@ def require_folder(path: str, label: str) -> Path:
     Never create a missing top-level folder: if it lives on an external drive
     that isn't connected, creating it would quietly fill the internal disk.
     """
+    label = lower_first(label)
     if not path:
-        raise FolderUnavailable(f"No {label} is set. Choose one in Settings.")
+        raise FolderUnavailable(tr("No {label} is set. Choose one in Settings.", label=label))
     folder = Path(path)
     if not folder.is_dir():
-        raise FolderUnavailable(
-            f"The {label} ({folder}) isn't available. If it's on an external "
-            "drive, check that the drive is connected."
-        )
+        raise FolderUnavailable(tr(
+            "The {label} ({folder}) isn't available. If it's on an external "
+            "drive, check that the drive is connected.", label=label, folder=folder))
     return folder
 
 
@@ -69,7 +70,8 @@ def ensure_folder(path: str, label: str) -> Path:
     parent is missing, which usually means the drive isn't connected.
     """
     if not path:
-        raise FolderUnavailable(f"No {label} is set. Choose one in Settings.")
+        raise FolderUnavailable(tr("No {label} is set. Choose one in Settings.",
+                                   label=lower_first(label)))
     folder = Path(path)
     if folder.is_dir():
         return folder
@@ -99,13 +101,14 @@ class Downloader:
         Download a ROM into its platform folder.
 
         stage_callback is told what is happening ("Downloading", "Finishing",
-        "Unpacking"); progress_callback reports bytes for the current stage.
+        "Unpacking", in English: the UI translates them); progress_callback
+        reports bytes for the current stage.
         """
         stage = stage_callback or (lambda name: None)
         try:
-            roms_root = require_folder(self.settings.roms_folder, "ROMs folder")
+            roms_root = require_folder(self.settings.roms_folder, tr("ROMs folder"))
             if self._platform_of(rom)[0] == "unknown":
-                raise ValueError("RomM didn't say which platform this game belongs to")
+                raise ValueError(tr("RomM didn't say which platform this game belongs to"))
             folder_name = self._platform_folder(rom)
             system_dir = roms_root / folder_name
             name = safe_name(rom.get("fs_name") or "")
@@ -123,13 +126,13 @@ class Downloader:
             return DownloadResult(success=True, path=entry)
 
         except DownloadCancelled:
-            return DownloadResult(success=False, error="Download cancelled", cancelled=True)
+            return DownloadResult(success=False, error=tr("Download cancelled"), cancelled=True)
         except (RomMError, FolderUnavailable, ValueError) as e:
             return DownloadResult(success=False, error=str(e))
         except OSError as e:
-            return DownloadResult(success=False, error=f"Couldn't save the game: {e}")
+            return DownloadResult(success=False, error=tr("Couldn't save the game: {error}", error=e))
         except Exception as e:
-            return DownloadResult(success=False, error=f"Unexpected error: {str(e)}")
+            return DownloadResult(success=False, error=tr("Unexpected error: {error}", error=e))
 
     def _download_multi_file(self, rom: dict, system_dir: Path, name: str, folder_name: str,
                              progress_callback, cancel, stage) -> Path:
@@ -145,13 +148,13 @@ class Downloader:
         try:
             self.client.download_rom(rom, zip_path, progress_callback, cancel, stage)
             if not zipfile.is_zipfile(zip_path):
-                raise RomMError("The server didn't send a zip for this multi-file game")
+                raise RomMError(tr("The server didn't send a zip for this multi-file game"))
 
             stage("Unpacking")
 
             def unpack_progress(done: int, total: int):
                 if cancel is not None and cancel.is_set():
-                    raise DownloadCancelled("Download cancelled")
+                    raise DownloadCancelled(tr("Download cancelled"))
                 if progress_callback:
                     progress_callback(done, total)
 
@@ -163,7 +166,7 @@ class Downloader:
             final = system_dir / arrange_game_folder(staging, name,
                                                      system_extensions(folder_name))
             if final.exists():
-                raise ValueError(f"{final} already exists. Move or delete it, then try again.")
+                raise ValueError(tr("{path} already exists. Move or delete it, then try again.", path=final))
             staging.rename(final)
             return final
         finally:
@@ -206,7 +209,7 @@ class Downloader:
         """Write an image as <folder>/<stem>.png|.jpg, replacing other formats"""
         image = image_for_esde(data)
         if image is None:
-            raise ValueError("not an image ES-DE can use")
+            raise ValueError(tr("not an image ES-DE can use"))
         content, ext = image
         folder.mkdir(parents=True, exist_ok=True)
         for other in IMAGE_EXTENSIONS:
@@ -226,22 +229,22 @@ class Downloader:
         <media>/<system>/covers/<name ES-DE uses for the game>.png|.jpg
         """
         try:
-            ensure_folder(self.settings.esde_media_path, "ES-DE media folder")
+            ensure_folder(self.settings.esde_media_path, tr("ES-DE media folder"))
             entry = entry or self.local_entry(rom)
             if entry is None:
-                return DownloadResult(success=False, error="The game isn't downloaded")
+                return DownloadResult(success=False, error=tr("The game isn't downloaded"))
             data = self.client.get_rom_cover(rom)
             if not data:
-                return DownloadResult(success=False, error="No cover art available")
+                return DownloadResult(success=False, error=tr("No cover art available"))
             folder = Path(self.settings.esde_media_path) / entry.parent.name / "covers"
             path = self._save_image(folder, media_stem(entry), data)
             return DownloadResult(success=True, path=path)
         except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
         except ValueError as e:
-            return DownloadResult(success=False, error=f"The cover is {e}")
+            return DownloadResult(success=False, error=tr("The cover is {error}", error=e))
         except OSError as e:
-            return DownloadResult(success=False, error=f"Couldn't save the cover: {e}")
+            return DownloadResult(success=False, error=tr("Couldn't save the cover: {error}", error=e))
 
     def download_extras(self, rom: dict, entry: Optional[Path] = None,
                         cancel: Optional[threading.Event] = None,
@@ -258,13 +261,14 @@ class Downloader:
         stage = stage_callback or (lambda name: None)
         entry = entry or self.local_entry(rom)
         if entry is None:
-            return DownloadResult(success=False, error="The game isn't downloaded")
+            return DownloadResult(success=False, error=tr("The game isn't downloaded"))
 
         stage("Getting game details")
         try:
             rom = {**rom, **(self.client.get_rom(rom.get("id")) or {})}
         except RomMError as e:
-            return DownloadResult(success=False, error=f"Couldn't get game details from RomM: {e}")
+            return DownloadResult(success=False,
+                                  error=tr("Couldn't get game details from RomM: {error}", error=e))
 
         # ES-DE names media and gamelists after the folder the game is in
         system = entry.parent.name
@@ -276,20 +280,20 @@ class Downloader:
         kinds = self.settings.esde_media_types
         if kinds:
             try:
-                media_root = ensure_folder(self.settings.esde_media_path, "ES-DE media folder")
+                media_root = ensure_folder(self.settings.esde_media_path, tr("ES-DE media folder"))
             except FolderUnavailable as e:
-                warnings.append(f"Artwork wasn't saved. {e}")
+                warnings.append(tr("Artwork wasn't saved. {error}", error=e))
                 kinds = []
         sources = media_sources(rom)
 
         for kind in kinds:
             if cancel is not None and cancel.is_set():
-                return DownloadResult(success=False, error="Download cancelled",
+                return DownloadResult(success=False, error=tr("Download cancelled"),
                                       cancelled=True, warnings=warnings)
-            label = labels[kind]
+            label = tr(labels[kind])
             if kind != "covers" and kind not in sources:
                 continue  # RomM doesn't have this one
-            stage(f"Saving {label.lower()}")
+            stage(tr("Saving {what}", what=lower_first(label)))
             folder = media_root / system / kind
             try:
                 if kind == "covers":
@@ -306,28 +310,29 @@ class Downloader:
                 else:
                     data = self.client.get_asset(sources[kind])
                     if not data:
-                        warnings.append(f"Couldn't download the {label.lower()} from RomM")
+                        warnings.append(tr("Couldn't download the {what} from RomM", what=lower_first(label)))
                         continue
                     self._save_image(folder, stem, data)
-                saved.append(label.lower())
+                saved.append(lower_first(label))
             except DownloadCancelled:
-                return DownloadResult(success=False, error="Download cancelled",
+                return DownloadResult(success=False, error=tr("Download cancelled"),
                                       cancelled=True, warnings=warnings)
             except (RomMError, OSError, ValueError) as e:
                 warnings.append(f"{label}: {e}")
 
         stage("Saving game details")
         try:
-            gamelists = ensure_folder(self.settings.esde_gamelists_path, "ES-DE gamelists folder")
+            gamelists = ensure_folder(self.settings.esde_gamelists_path,
+                                      tr("ES-DE gamelists folder"))
             update_gamelist(gamelists / system / "gamelist.xml", entry.name, game_details(rom))
-            saved.append("game details")
+            saved.append(tr("game details"))
             if esde_is_running():
-                warnings.append("ES-DE is open, so it won't show the new details until you "
-                                "quit and reopen it.")
+                warnings.append(tr("ES-DE is open, so it won't show the new details until you "
+                                   "quit and reopen it."))
         except FolderUnavailable as e:
-            warnings.append(f"Game details weren't saved. {e}")
+            warnings.append(tr("Game details weren't saved. {error}", error=e))
         except (OSError, ET.ParseError) as e:
-            warnings.append(f"Couldn't update ES-DE's game list: {e}")
+            warnings.append(tr("Couldn't update ES-DE's game list: {error}", error=e))
 
         return DownloadResult(success=True, path=entry, warnings=warnings, saved=saved)
 
@@ -380,7 +385,7 @@ class Downloader:
         others (e.g. Dolphin's user folder for the GameCube IPL).
         """
         try:
-            require_folder(self.settings.bios_folder, "BIOS folder")
+            require_folder(self.settings.bios_folder, tr("BIOS folder"))
         except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
 
@@ -398,18 +403,19 @@ class Downloader:
                 # Never create a missing emulator folder: it may be on a drive
                 # that isn't connected
                 if not dest.root.is_dir():
-                    warnings.append(f"Not copied for {dest.label}: its folder ({dest.root}) "
-                                    "isn't available. Check the folder in Settings.")
+                    warnings.append(tr("Not copied for {name}: its folder ({folder}) "
+                                       "isn't available. Check the folder in Settings.",
+                                       name=dest.label, folder=dest.root))
                     continue
                 dest.path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(first.path, dest.path)
                 copied.append(dest.path)
         except DownloadCancelled:
-            return DownloadResult(success=False, error="Download cancelled", cancelled=True)
+            return DownloadResult(success=False, error=tr("Download cancelled"), cancelled=True)
         except RomMError as e:
             return DownloadResult(success=False, error=str(e), warnings=plan.warnings)
         except OSError as e:
-            return DownloadResult(success=False, error=f"Couldn't write BIOS file: {e}",
+            return DownloadResult(success=False, error=tr("Couldn't write the BIOS file: {error}", error=e),
                                   warnings=plan.warnings)
 
         return DownloadResult(success=True, path=first.path,

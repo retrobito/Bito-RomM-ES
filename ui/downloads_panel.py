@@ -6,6 +6,8 @@ progress and buttons to cancel, retry, and clear.
 from typing import Dict
 
 from PyQt6.QtCore import Qt
+
+from i18n import N_, tr
 from PyQt6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
     QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -19,14 +21,15 @@ from ui.download_manager import (
 
 COL_NAME, COL_PLATFORM, COL_STATUS = range(3)
 
+# Job stage (English, as the downloader names it) -> text shown, through tr()
 STAGE_TEXT = {
-    "Starting": "Starting…",
-    "Downloading": "Downloading",
-    "Finishing": "Writing to disk…",
-    "Unpacking": "Unpacking",
-    "Getting game details": "Getting game details…",
-    "Saving game details": "Saving game details…",
-    "Cancelling": "Cancelling…",
+    "Starting": N_("Starting…"),
+    "Downloading": N_("Downloading"),
+    "Finishing": N_("Writing to disk…"),
+    "Unpacking": N_("Unpacking"),
+    "Getting game details": N_("Getting game details…"),
+    "Saving game details": N_("Saving game details…"),
+    "Cancelling": N_("Cancelling…"),
 }
 # Finished, cancelled and skipped jobs use the normal text colour
 STATUS_COLORS = {FAILED: ERROR_COLOR, RUNNING: ACTIVE_COLOR}
@@ -36,14 +39,16 @@ STATUS_ICONS = {
     FAILED: ("warning", "accent"), CANCELLED: ("x", "muted"), SKIPPED: ("circle-check", "muted"),
     "warning": ("warning", "accent"),
 }
-KIND_LABEL = {EXTRAS: "Artwork & details: ", BIOS: "BIOS: "}
+KIND_LABEL = {EXTRAS: N_("Artwork & details: {name}"), BIOS: N_("BIOS: {name}")}
 
 
 def job_status_text(job: Job, manager: DownloadManager, position: int = 0) -> str:
     if job.status == QUEUED:
-        return f"Queued (#{position or manager.queue_position(job)})"
+        return tr("Queued (#{n})", n=position or manager.queue_position(job))
     if job.status == RUNNING:
-        text = STAGE_TEXT.get(job.stage, f"{job.stage}…")
+        stage = STAGE_TEXT.get(job.stage)
+        # Other stages (e.g. "Saving covers") come already translated
+        text = tr(stage) if stage else f"{job.stage}…"
         if job.percent is not None and not text.endswith("…"):
             text += f" {job.percent}%"
         elif not text.endswith("…"):
@@ -52,7 +57,7 @@ def job_status_text(job: Job, manager: DownloadManager, position: int = 0) -> st
     if job.status == DONE:
         return job.message
     if job.status == FAILED:
-        return f"Failed: {job.message}"
+        return tr("Failed: {error}", error=job.message)
     return job.message  # cancelled / skipped
 
 
@@ -76,11 +81,11 @@ class DownloadsPage(QWidget):
         layout.setContentsMargins(32, 20, 32, 20)
         layout.setSpacing(12)
 
-        page_header(layout, "Downloads")
+        page_header(layout, tr("Downloads"))
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.summary = QLabel("No downloads")
+        self.summary = QLabel(tr("No downloads"))
         self.summary.setProperty("role", "muted")
         top.addWidget(self.summary)
         self.overall = QProgressBar()
@@ -88,13 +93,13 @@ class DownloadsPage(QWidget):
         self.overall.setTextVisible(False)
         top.addWidget(self.overall, 1)
         top.addStretch()
-        self.cancel_selected_btn = QPushButton("Cancel Selected")
+        self.cancel_selected_btn = QPushButton(tr("Cancel Selected"))
         self.cancel_selected_btn.clicked.connect(self._cancel_selected)
-        self.cancel_all_btn = QPushButton("Cancel All")
+        self.cancel_all_btn = QPushButton(tr("Cancel All"))
         self.cancel_all_btn.clicked.connect(self.manager.cancel_all)
-        self.retry_btn = QPushButton("Retry Failed")
+        self.retry_btn = QPushButton(tr("Retry Failed"))
         self.retry_btn.clicked.connect(self.manager.retry_failed)
-        self.clear_btn = QPushButton("Clear Finished")
+        self.clear_btn = QPushButton(tr("Clear Finished"))
         self.clear_btn.clicked.connect(self.manager.clear_finished)
         for b in (self.cancel_selected_btn, self.cancel_all_btn, self.retry_btn, self.clear_btn):
             b.setAutoDefault(False)
@@ -103,7 +108,7 @@ class DownloadsPage(QWidget):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(3)
-        self.tree.setHeaderLabels(["Item", "Platform", "Status"])
+        self.tree.setHeaderLabels([tr("Item"), tr("Platform"), tr("Status")])
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -122,7 +127,9 @@ class DownloadsPage(QWidget):
     def _on_jobs_added(self, jobs: list):
         items = []
         for job in jobs:
-            item = QTreeWidgetItem([KIND_LABEL.get(job.kind, "") + job.title, job.platform, ""])
+            label = KIND_LABEL.get(job.kind)
+            name = tr(label, name=job.title) if label else job.title
+            item = QTreeWidgetItem([name, job.platform, ""])
             item.setData(COL_NAME, Qt.ItemDataRole.UserRole, job.id)
             self._items[job.id] = item
             items.append(item)
@@ -175,13 +182,13 @@ class DownloadsPage(QWidget):
         total = len(self.manager.jobs)
         finished = c[DONE] + c[FAILED] + c[CANCELLED] + c[SKIPPED]
         if not total:
-            self.summary.setText("No downloads")
+            self.summary.setText(tr("No downloads"))
         else:
-            parts = [f"{finished} of {total} finished"]
+            parts = [tr("{done} of {total} finished", done=finished, total=total)]
             if c[FAILED]:
-                parts.append(f"{c[FAILED]} failed")
+                parts.append(tr("{n} failed", n=c[FAILED]))
             if c[SKIPPED]:
-                parts.append(f"{c[SKIPPED]} already downloaded")
+                parts.append(tr("{n} already downloaded", n=c[SKIPPED]))
             self.summary.setText(" · ".join(parts))
         self.overall.setRange(0, max(total, 1))
         self.overall.setValue(finished)

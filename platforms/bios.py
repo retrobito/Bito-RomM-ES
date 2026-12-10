@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from i18n import tr
+
 # Subfolder inside the BIOS folder, keyed by RomM slug. Platforms not listed
 # go in the BIOS folder itself.
 BIOS_SUBFOLDERS = {
@@ -80,35 +82,33 @@ def plan_bios(file_name: str, platform_slug: str, bios_folder: str,
     """Work out every place a firmware file should be written."""
     plan = BiosPlan()
     if not bios_folder:
-        plan.warnings.append("No BIOS folder is set. Choose one in Settings.")
+        plan.warnings.append(tr("No BIOS folder is set. Choose one in Settings."))
         return plan
     root = Path(bios_folder)
 
     if platform_slug == GAMECUBE_SLUG:
         rel = _gamecube_relative(file_name)
         if rel is None:
-            plan.destinations.append(BiosDestination(root / file_name, "BIOS folder", root))
-            plan.warnings.append(
-                f"Couldn't tell the region of {file_name}. It was saved to the BIOS folder; "
-                "copy it to Dolphin's GC/<USA|EUR|JAP>/IPL.bin yourself."
-            )
+            plan.destinations.append(BiosDestination(root / file_name, tr("BIOS folder"), root))
+            plan.warnings.append(tr(
+                "Couldn't tell the region of {file}. It was saved to the BIOS folder; "
+                "copy it to Dolphin's GC/<USA|EUR|JAP>/IPL.bin yourself.", file=file_name))
             return plan
         plan.destinations.append(
-            BiosDestination(root / DOLPHIN_CORE_SYS / rel, "RetroArch Dolphin core", root)
+            BiosDestination(root / DOLPHIN_CORE_SYS / rel, tr("RetroArch Dolphin core"), root)
         )
         if dolphin_user_dir:
             plan.destinations.append(BiosDestination(Path(dolphin_user_dir) / rel, "Dolphin",
                                                      Path(dolphin_user_dir)))
         else:
-            plan.warnings.append(
+            plan.warnings.append(tr(
                 "Dolphin's user folder isn't set, so the GameCube BIOS was only "
-                "saved for RetroArch. Set it in Settings to use standalone Dolphin."
-            )
+                "saved for RetroArch. Set it in Settings to use standalone Dolphin."))
         return plan
 
     subfolder = BIOS_SUBFOLDERS.get(platform_slug, "")
     main = (root / subfolder / file_name) if subfolder else (root / file_name)
-    plan.destinations.append(BiosDestination(main, "BIOS folder", root))
+    plan.destinations.append(BiosDestination(main, tr("BIOS folder"), root))
 
     if platform_slug == "ps2":
         # Standalone PS2 emulators each read their own BIOS folder
