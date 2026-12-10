@@ -486,7 +486,7 @@ class GameBrowser(QWidget):
         self.active_loaders = []  # Active cover loader threads
         self._fetch_generation = 0  # ignore results from superseded fetches
         self.max_concurrent_loads = 6
-        self.sort_key = "shelf"
+        self.filter_key = "all"
         self._selected_card: Optional[GameCard] = None
         self._outside_click_watcher = _OutsideClickWatcher(self)
         
@@ -503,12 +503,10 @@ class GameBrowser(QWidget):
         self.downloader = Downloader(client, self.settings)
         self.detail_widget.set_client(client)
 
-    SORTS = [
-        ("shelf", "Shelf order"),
-        ("title", "Title A–Z"),
-        ("title-desc", "Title Z–A"),
-        ("downloaded", "Downloaded first"),
-        ("missing", "Not downloaded first"),
+    FILTERS = [
+        ("all", "All Games"),
+        ("downloaded", "Downloaded Only"),
+        ("missing", "Not Downloaded Only"),
     ]
 
     def _setup_ui(self):
@@ -560,18 +558,18 @@ class GameBrowser(QWidget):
         self.count_label.setProperty("role", "caption")
         info_row.addWidget(self.count_label)
         info_row.addStretch()
-        self.sort_btn = MenuButton("Shelf order", "sort")
-        self.sort_btn.setToolTip("Order of the games")
-        sort_menu = QMenu(self.sort_btn)
-        sort_group = QActionGroup(sort_menu)
-        for key, label in self.SORTS:
-            action = sort_menu.addAction(label)
+        self.filter_btn = MenuButton(dict(self.FILTERS)[self.filter_key], "filter")
+        self.filter_btn.setToolTip("Which games to show")
+        filter_menu = QMenu(self.filter_btn)
+        filter_group = QActionGroup(filter_menu)
+        for key, label in self.FILTERS:
+            action = filter_menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(key == self.sort_key)
-            action.triggered.connect(lambda _=False, k=key: self._set_sort(k))
-            sort_group.addAction(action)
-        self.sort_btn.setMenu(sort_menu)
-        info_row.addWidget(self.sort_btn)
+            action.setChecked(key == self.filter_key)
+            action.triggered.connect(lambda _=False, k=key: self._set_filter(k))
+            filter_group.addAction(action)
+        self.filter_btn.setMenu(filter_menu)
+        info_row.addWidget(self.filter_btn)
         header.addLayout(info_row)
         layout.addLayout(header)
 
@@ -623,29 +621,38 @@ class GameBrowser(QWidget):
             return
         self.manager.enqueue_roms([rom])
 
-    def _set_sort(self, key: str):
-        self.sort_key = key
-        self.sort_btn.setText(dict(self.SORTS)[key])
-        self._apply_sort()
+    def _set_filter(self, key: str):
+        self.filter_key = key
+        self.filter_btn.setText(dict(self.FILTERS)[key])
+        self.scroll_area.verticalScrollBar().setValue(0)
+        self._apply_filter()
 
-    def _apply_sort(self):
-        order = {id(rom): i for i, rom in enumerate(self.current_roms)}
+    def _apply_filter(self):
+        """Show the cards that match the filter, in shelf order, and hide the rest"""
         cards = [self.cards[r.get("id")] for r in self.current_roms if r.get("id") in self.cards]
-        shelf = lambda c: order.get(id(c.rom), 0)
-        title = lambda c: (c.rom.get("name") or c.rom.get("fs_name") or "").casefold()
-        key = self.sort_key
-        if key == "title":
-            cards.sort(key=title)
-        elif key == "title-desc":
-            cards.sort(key=title, reverse=True)
-        elif key == "downloaded":
-            cards.sort(key=lambda c: (not c.is_downloaded, shelf(c)))
+        key = self.filter_key
+        if key == "downloaded":
+            shown = [c for c in cards if c.is_downloaded]
         elif key == "missing":
-            cards.sort(key=lambda c: (c.is_downloaded, shelf(c)))
+            shown = [c for c in cards if not c.is_downloaded]
         else:
-            cards.sort(key=shelf)
-        self.grid_widget.set_items(cards)
+            shown = cards
+        visible = set(map(id, shown))
+        for card in cards:
+            if id(card) not in visible:
+                card.hide()
+        if self._selected_card is not None and id(self._selected_card) not in visible:
+            self._hide_detail()
+        self.grid_widget.set_items(shown)
+        self._update_count(len(shown), len(cards))
         QTimer.singleShot(50, self._load_visible_covers)
+
+    def _update_count(self, shown: int, total: int) -> None:
+        noun = f"GAME{'' if total == 1 else 'S'}"
+        if shown == total:
+            self.count_label.setText(f"{total} {noun}")
+        else:
+            self.count_label.setText(f"{shown} OF {total} {noun}")
     
     def _on_scroll(self):
         """Handle scroll events with debouncing"""
@@ -658,6 +665,8 @@ class GameBrowser(QWidget):
         viewport_rect = viewport.rect()
         
         for rom_id, card in self.cards.items():
+            if card.isHidden():
+                continue  # filtered out
             # Get card position relative to viewport
             card_pos = card.mapTo(viewport, card.rect().topLeft())
             card_rect = QRect(card_pos, card.size())
@@ -730,13 +739,12 @@ class GameBrowser(QWidget):
             self.grid_widget.add_item(card)
             self.cards[rom.get("id")] = card
         
-        self.count_label.setText(f"{len(roms)} GAME{'' if len(roms) == 1 else 'S'}")
         self.bulk_btn.setEnabled(bool(roms))
         self.bulk_menu_btn.setEnabled(bool(roms))
         self.scroll_area.verticalScrollBar().setValue(0)
         
-        # Lays out the grid and loads the covers in view
-        self._apply_sort()
+        # Lays out the grid, sets the count, and loads the covers in view
+        self._apply_filter()
     
     def _on_game_clicked(self, rom: dict):
         """Show this game's details; clicking the game shown again closes them"""
@@ -783,6 +791,8 @@ class GameBrowser(QWidget):
         card = self.cards.get(rom_id)
         if card:
             card.set_downloaded(True)
+            if self.filter_key != "all":
+                self._apply_filter()
     
     def load_platform(self, platform: dict):
         """Load games for a platform"""

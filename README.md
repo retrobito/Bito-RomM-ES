@@ -11,7 +11,7 @@ You need Python 3.9 or newer. Then run:
 ./build.sh
 ```
 
-The app ends up in `dist/Bito-RomM-ES.app`.
+The app ends up in `dist/BitoRomMES.app`.
 
 The script:
 

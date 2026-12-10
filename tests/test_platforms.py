@@ -175,6 +175,23 @@ class MigrationTests(unittest.TestCase):
                                 legacy_config_dir=old)
             self.assertEqual(again.server_url, "https://other.example")
 
+    def test_download_record_copied_from_old_app_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            old = tmp / "old_data"
+            old.mkdir()
+            (old / "downloads.json").write_text('{"https://romm.example": {"1": "gc/Game.rvz"}}')
+            settings = AppSettings(config_dir=tmp / "cfg", cache_dir=tmp / "data" / "cache",
+                                   legacy_data_dir=old)
+            copied = settings.data_dir / "downloads.json"
+            self.assertEqual(json.loads(copied.read_text()), {"https://romm.example": {"1": "gc/Game.rvz"}})
+            self.assertTrue((old / "downloads.json").exists())  # old folder left alone
+            # An existing new record is never replaced
+            copied.write_text("{}")
+            AppSettings(config_dir=tmp / "cfg", cache_dir=tmp / "data" / "cache",
+                        legacy_data_dir=old)
+            self.assertEqual(copied.read_text(), "{}")
+
     def test_defaults_are_not_shared(self):
         with tempfile.TemporaryDirectory() as tmp:
             a = AppSettings(config_dir=Path(tmp) / "a", cache_dir=Path(tmp) / "ca")

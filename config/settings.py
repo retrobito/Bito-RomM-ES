@@ -1,5 +1,5 @@
 """
-Configuration management for Bito-RomM-ES
+Configuration management for BitoRomMES
 """
 
 import copy
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from platformdirs import user_data_dir, user_config_dir
 
+from utils.download_index import DownloadIndex
 from app_info import APP_NAME, APP_AUTHOR, LEGACY_APP_NAME, LEGACY_APP_AUTHOR
 from platforms.profiles import default_folder
 from utils.esde import MEDIA_FOLDERS
@@ -106,10 +107,13 @@ class AppSettings:
     """Manages application settings and configuration"""
 
     def __init__(self, config_dir: Optional[Path] = None, cache_dir: Optional[Path] = None,
-                 legacy_config_dir: Optional[Path] = None):
+                 legacy_config_dir: Optional[Path] = None,
+                 legacy_data_dir: Optional[Path] = None):
         if config_dir is None:
             config_dir = Path(user_config_dir(APP_NAME, APP_AUTHOR))
             legacy_config_dir = Path(user_config_dir(LEGACY_APP_NAME, LEGACY_APP_AUTHOR))
+        if cache_dir is None and legacy_data_dir is None:
+            legacy_data_dir = Path(user_data_dir(LEGACY_APP_NAME, LEGACY_APP_AUTHOR))
         self.config_dir = config_dir
         self.config_file = self.config_dir / "config.json"
         self.cache_dir = cache_dir or Path(user_data_dir(APP_NAME, APP_AUTHOR)) / "cache"
@@ -120,6 +124,8 @@ class AppSettings:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         if legacy_config_dir is not None:
             self._adopt_legacy_config(legacy_config_dir)
+        if legacy_data_dir is not None:
+            self._adopt_legacy_data(legacy_data_dir)
 
         self._settings = self._load()
 
@@ -131,6 +137,14 @@ class AppSettings:
         for f in legacy_dir.glob("config*.json"):
             shutil.copy2(f, self.config_dir / f.name)
         os.chmod(self.config_file, 0o600)
+
+    def _adopt_legacy_data(self, legacy_dir: Path):
+        """Copy the downloaded-games record saved under the app's old name."""
+        name = DownloadIndex.FILE_NAME
+        old, new = legacy_dir / name, self.data_dir / name
+        if new.exists() or not old.exists() or old.resolve() == new.resolve():
+            return
+        shutil.copy2(old, new)
 
     def _load(self) -> Dict[str, Any]:
         """Load settings from file, upgrading older configs"""

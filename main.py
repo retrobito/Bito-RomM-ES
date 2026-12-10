@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bito-RomM-ES - download ROMs, BIOS files, and ES-DE artwork from a RomM server
+BitoRomMES - download ROMs, BIOS files, and ES-DE artwork from a RomM server
 """
 
 import sys

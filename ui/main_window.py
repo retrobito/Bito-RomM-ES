@@ -405,6 +405,10 @@ class MainWindow(QMainWindow):
         self.bios_btn.clicked.connect(self._show_bios_page)
         self.sync_btn = self._top_button("Sync Saves", "sync", "Compare and sync save files with RomM")
         self.sync_btn.clicked.connect(self._show_sync_page)
+        # Save syncing doesn't work yet, so the button is greyed out until it does
+        self.sync_btn.setEnabled(False)
+        self.sync_btn.setToolTip("Sync Saves isn't available yet")
+        self.sync_btn.setCursor(Qt.CursorShape.ArrowCursor)
         self.downloads_btn = self._top_button("Downloads", "download", "Show the download queue")
         self.downloads_btn.clicked.connect(self._show_downloads_page)
         for button in (self.bios_btn, self.sync_btn, self.downloads_btn):

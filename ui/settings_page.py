@@ -4,7 +4,7 @@ Settings, shown as a page inside the main window (no popups)
 
 from typing import List, Optional
 
-from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QFormLayout,
     QLineEdit, QPushButton, QLabel, QTabWidget, QWidget, QScrollArea, QFrame
@@ -57,10 +57,11 @@ def connection_fields(form: QFormLayout):
     form.addRow("API Key:", api_row)
 
     test_row = QHBoxLayout()
+    test_row.setSpacing(12)  # the same gap as between the form's labels and fields
     test_btn = QPushButton("Test Connection")
     test_row.addWidget(test_btn)
     status = StatusText()
-    test_row.addWidget(status, 1)
+    test_row.addWidget(status, 1, Qt.AlignmentFlag.AlignVCenter)  # centred on the button
     form.addRow("", test_row)
     return url_input, api_key_input, test_btn, status
 
