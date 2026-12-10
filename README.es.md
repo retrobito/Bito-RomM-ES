@@ -84,6 +84,7 @@ Para compilar la app tú mismo, ejecuta `./build.sh`. La app queda en `dist/Bito
 - Todas las marcas registradas, títulos de juegos y portadas pertenecen a sus respectivos dueños y se usan solo para describir o mostrar cómo funciona la app.
 - BitoRomMES solo se comunica con el servidor RomM que configures. No recopila ni envía datos a ningún otro lugar.
 - BitoRomMES escribe archivos en tus carpetas de ROMs, BIOS y ES-DE, incluidas las gamelists de ES-DE. Haz un respaldo de esas carpetas antes de empezar, sobre todo si editaste tus gamelists a mano.
+- Esta aplicación fue hecha con mucho apoyo de Claude Code. No es muy complicada y puedes ver el código, pero les aviso por si prefieren no usar aplicaciones que tienen apoyo de IA.
 - Este software se ofrece "tal cual", sin garantía de ningún tipo. Consulta la [licencia](LICENSE) para más detalles.
 
 ## Licencia
