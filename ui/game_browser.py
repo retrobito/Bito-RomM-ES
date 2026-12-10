@@ -15,6 +15,7 @@ from PyQt6.QtGui import QPixmap, QImage, QPainter, QPainterPath, QColor, QPen, Q
 
 from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
+from platforms.names import short_platform_name
 from utils.downloader import Downloader, FolderUnavailable, require_folder
 from ui.download_manager import FAILED, RUNNING, DownloadManager
 from ui.downloads_panel import format_size, job_status_text
@@ -490,8 +491,8 @@ class GameBrowser(QWidget):
         header.setSpacing(0)
         title_row = QHBoxLayout()
         title_row.setSpacing(2)
-        self.title_label = ElidedLabel("Choose a Platform")
-        self.title_label.setProperty("role", "title")
+        self.title_label = ElidedLabel("")
+        self.title_label.setProperty("role", "platform-title")
         title_row.addWidget(self.title_label, 1)
 
         # "Download All", with artwork updates for games you already have in its menu
@@ -723,7 +724,8 @@ class GameBrowser(QWidget):
     
     def load_platform(self, platform: dict):
         """Load games for a platform"""
-        self.title_label.set_full_text(platform.get("name", "Platform"))
+        self.title_label.set_full_text(
+            short_platform_name(platform.get("name") or "Platform", platform.get("slug")))
         self.count_label.setText("LOADING…")
         self._hide_detail()
         
