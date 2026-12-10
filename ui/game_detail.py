@@ -4,10 +4,10 @@ Game detail panel widget
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QProgressBar, QToolButton
+    QFrame, QProgressBar, QToolButton, QGraphicsDropShadowEffect
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize
-from PyQt6.QtGui import QPixmap, QImage
+from PyQt6.QtGui import QPixmap, QImage, QColor
 
 from api.romm_client import RomMClient
 from config.settings import AppSettings
@@ -50,7 +50,14 @@ class GameDetailWidget(QFrame):
         manager.jobs_added.connect(self._on_jobs_added)
         
         self.setObjectName("GameDetail")
-        self.setFixedHeight(208)
+        self.setFixedHeight(210)
+
+        # Casts a shadow up over the game grid so the drawer reads as a layer above it
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, -4)
+        shadow.setColor(QColor(0, 0, 0, 90))
+        self.setGraphicsEffect(shadow)
         
         self._setup_ui()
     
@@ -131,6 +138,11 @@ class GameDetailWidget(QFrame):
         else:
             return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
     
+    @property
+    def rom_id(self):
+        """Id of the game being shown, or None"""
+        return self.current_rom.get("id") if self.current_rom else None
+
     def set_game(self, rom: dict):
         """Set the current game to display"""
         self.current_rom = rom
