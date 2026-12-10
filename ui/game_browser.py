@@ -492,7 +492,7 @@ class GameBrowser(QWidget):
         title_row = QHBoxLayout()
         title_row.setSpacing(2)
         self.title_label = ElidedLabel("All Games")
-        self.title_label.setProperty("role", "title")
+        self.title_label.setProperty("role", "platform-title")
         title_row.addWidget(self.title_label, 1)
 
         # "Download All", with artwork updates for games you already have in its menu
