@@ -1,9 +1,9 @@
 #!/bin/bash
-# Build script for Bito-RomM-ES (macOS .app)
+# Build script for BitoRomMES (macOS .app)
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="Bito-RomM-ES"
+APP_NAME="BitoRomMES"
 BUNDLE_ID="io.github.retrobito.bito-romm-es"
 
 echo "🔨 Building $APP_NAME..."
