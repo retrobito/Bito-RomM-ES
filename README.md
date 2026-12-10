@@ -4,7 +4,7 @@
 
 ## Overview
 
-BitoRomMES is a desktop app that connects to your own [RomM](https://github.com/rommapp/romm) server and lets you browse you r library, download games, BIOS files, artwork and game details straight into the folders [ES-DE](https://es-de.org) uses.
+BitoRomMES is a desktop app for Mac (for now) that connects to your own [RomM](https://github.com/rommapp/romm) server and lets you browse you r library, download games, BIOS files, artwork and game details straight into the folders [ES-DE](https://es-de.org) uses.
 
 It's for people who keep their full library in RomM but only want a handful of games on the computers they play on.
 
