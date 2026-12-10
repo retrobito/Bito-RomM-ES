@@ -25,7 +25,7 @@ from ui.setup_view import SetupView
 from ui.bios_page import BiosPage
 from ui.widgets import NoticeBar
 from ui.download_manager import DownloadManager, QUEUED, RUNNING
-from ui.downloads_panel import DownloadsPanel
+from ui.downloads_panel import DownloadsPage
 from ui.theme import theme, divider
 from ui import macos
 from utils.downloader import Downloader
@@ -292,7 +292,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         downloads_action = QAction("Show Downloads", self)
         downloads_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        downloads_action.triggered.connect(self.downloads_btn.toggle)
+        downloads_action.triggered.connect(self._show_downloads_page)
         view_menu.addAction(downloads_action)
 
         find = QShortcut(QKeySequence("Ctrl+K"), self)
@@ -406,7 +406,7 @@ class MainWindow(QMainWindow):
         self.sync_btn = self._top_button("Sync Saves", "sync", "Compare and sync save files with RomM")
         self.sync_btn.clicked.connect(self._show_sync_page)
         self.downloads_btn = self._top_button("Downloads", "download", "Show the download queue")
-        self.downloads_btn.toggled.connect(self._set_downloads_visible)
+        self.downloads_btn.clicked.connect(self._show_downloads_page)
         for button in (self.bios_btn, self.sync_btn, self.downloads_btn):
             bar.addWidget(button)
         bar.addStretch()
@@ -425,7 +425,7 @@ class MainWindow(QMainWindow):
         notice_row.addWidget(self.notice)
         column.addLayout(notice_row)
 
-        # The page being shown, with the downloads panel below it
+        # The page being shown
         self.pages = QStackedWidget()
         self.game_browser = GameBrowser(self.client, self.settings, self.downloads)
         self.pages.addWidget(self.game_browser)
@@ -433,6 +433,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.bios_page)
         self.sync_page = SyncPage(self.client, self.settings)
         self.pages.addWidget(self.sync_page)
+        self.downloads_page = DownloadsPage(self.downloads)
+        self.pages.addWidget(self.downloads_page)
         self.settings_page = SettingsPage(self.settings)
         self.settings_page.saved.connect(self._on_settings_saved)
         self.settings_page.closed.connect(self._close_settings)
@@ -440,10 +442,7 @@ class MainWindow(QMainWindow):
         self._page_before_settings = self.game_browser
         self.pages.currentChanged.connect(lambda _i: self._update_nav())
 
-        self.vertical = QSplitter(Qt.Orientation.Vertical)
-        self.vertical.setChildrenCollapsible(False)
-        self.vertical.addWidget(self.pages)
-        column.addWidget(self.vertical, 1)
+        column.addWidget(self.pages, 1)
         return content
 
     def _top_button(self, text: str, icon: str, tip: str) -> QToolButton:
@@ -459,28 +458,10 @@ class MainWindow(QMainWindow):
         return button
 
     def _setup_downloads(self):
-        """Downloads panel below the page; opens itself when several jobs are queued"""
-        self.downloads_panel = DownloadsPanel(self.downloads)
-        self.downloads_panel.close_requested.connect(lambda: self.downloads_btn.setChecked(False))
-        self.vertical.addWidget(self.downloads_panel)
-        self.vertical.setStretchFactor(0, 1)
-        self.vertical.setStretchFactor(1, 0)
-        self.downloads_panel.hide()
-
-        self.downloads.jobs_added.connect(self._on_jobs_added)
+        """Keep the Downloads button's count of unfinished jobs up to date"""
+        self.downloads.jobs_added.connect(lambda jobs: self._update_downloads_title())
         self.downloads.job_changed.connect(lambda job: self._update_downloads_title())
         self.downloads.jobs_removed.connect(lambda ids: self._update_downloads_title())
-
-    def _set_downloads_visible(self, visible: bool):
-        self.downloads_panel.setVisible(visible)
-        if visible:
-            total = self.vertical.height()
-            self.vertical.setSizes([max(total - 260, 200), 260])
-
-    def _on_jobs_added(self, jobs: list):
-        if len(jobs) > 1:
-            self.downloads_btn.setChecked(True)
-        self._update_downloads_title()
 
     def _update_downloads_title(self):
         c = self.downloads.counts()
@@ -534,6 +515,7 @@ class MainWindow(QMainWindow):
         page = self.pages.currentWidget()
         self.bios_btn.setChecked(page is self.bios_page)
         self.sync_btn.setChecked(page is self.sync_page)
+        self.downloads_btn.setChecked(page is self.downloads_page)
         self.settings_btn.setChecked(page is self.settings_page)
         if page is not self.game_browser:
             self.library_list.clearSelection()
@@ -618,6 +600,9 @@ class MainWindow(QMainWindow):
 
     def _show_sync_page(self):
         self._show_page(self.sync_page)
+
+    def _show_downloads_page(self):
+        self._show_page(self.downloads_page)
     
     def closeEvent(self, event):
         """Clean up when window closes"""
