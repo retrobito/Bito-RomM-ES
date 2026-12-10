@@ -61,6 +61,16 @@ plutil -insert CFBundleLocalizations -json '["en", "es"]' "$PLIST"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
 
+# Editing Info.plist breaks the signature PyInstaller added, and a downloaded
+# app with a broken signature is reported as "damaged". Sign it again (ad hoc,
+# there's no Developer ID yet) and stop if the signature still isn't valid.
+echo "🔏 Signing the app..."
+codesign --force --sign - "dist/$APP_NAME.app"
+if ! codesign --verify --deep --strict "dist/$APP_NAME.app"; then
+    echo "❌ The app's signature isn't valid, so macOS would say it's damaged."
+    exit 1
+fi
+
 # Disk image for GitHub Releases: the app plus a link to Applications, so it
 # can be dragged across
 echo "💿 Making the disk image..."
