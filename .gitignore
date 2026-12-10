@@ -1,3 +1,34 @@
+# --- Bito-RomM-ES ---
+# Build output and the Python environment (also covered further down)
+venv/
+build/
+dist/
+
+# Design files and mockups belong outside the repo
+*.pxd
+*.psd
+*.sketch
+*.fig
+*mockup*
+
+# Attachments, editor and agent settings, local app settings
+.workbench-attachments/
+.claude/
+config.json
+*.local.json
+
+# Signing certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+# --- end Bito-RomM-ES ---
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
