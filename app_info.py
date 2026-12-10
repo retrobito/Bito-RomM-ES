@@ -3,6 +3,7 @@ App identity, in one place.
 """
 
 APP_NAME = "BitoRomMES"
+APP_VERSION = "0.4.0"
 APP_AUTHOR = "retrobito"
 APP_DOMAIN = "retrobito.github.io"
 BUNDLE_ID = "io.github.retrobito.bito-romm-es"
