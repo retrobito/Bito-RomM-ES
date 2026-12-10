@@ -513,7 +513,6 @@ QDockWidget::title {{
     padding: 8px 14px;
     text-align: left;
 }}
-QWidget#DownloadsPanel {{ background: {t['panel']}; }}
 
 /* Notices */
 QFrame#NoticeBar {{
