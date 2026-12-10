@@ -4,9 +4,11 @@
 
 ## Descripción
 
-BitoRomMES es una app de escritorio que se conecta a tu propio servidor de [RomM](https://github.com/rommapp/romm) y descarga juegos, archivos BIOS, imágenes y detalles de los juegos directamente en las carpetas que usa [ES-DE](https://es-de.org). Es para quienes tienen toda su biblioteca en RomM pero solo quieren unos cuantos juegos en las computadoras donde juegan.
+BitoRomMES es una applicación para Mac (por ahora) que se conecta a tu propio servidor de [RomM](https://github.com/rommapp/romm) y de permite explorar tu biblioteca, descargar juegos, archivos BIOS, imágenes y detalles de los juegos directamente en las carpetas que usa [ES-DE](https://es-de.org).
 
-La hice porque uso RomM y me encanta, pero también tengo algunas Macs y una computadora con Linux que uso para emular, con ES-DE como frontend, y no quiero tener toda mi biblioteca ahí. Solo unos cuantos juegos para que juegue la familia. Cada pocas semanas agrego uno o dos juegos de mi biblioteca de RomM, para que no sea demasiado para los niños.
+Es para quienes tienen todos su juegos en RomM pero solo quieren unos cuantos en las computadoras donde juegan.
+
+La hice porque uso RomM y me encanta, pero también tengo algunas Macs y una computadora con Linux que uso para emular, con ES-DE como frontend, y no quiero tener toda mi biblioteca ahí. Solo unos cuantos juegos para que juegue la familia. Una ves cada semana o dos, agrego uno o dos juegos de mi biblioteca de RomM, para que no sea demasiado para los niños.
 
 Pasar esos juegos a cada computadora era muy latoso. O los descargaba de RomM a la carpeta de Descargas y luego los movía a mano a la carpeta de roms correcta, o me conectaba a mi servidor y copiaba los archivos desde el Finder. Así que hice esta app para explorar y descargar fácilmente, sin complicaciones.
 
@@ -16,17 +18,17 @@ Pasar esos juegos a cada computadora era muy latoso. O los descargaba de RomM a 
 
 - Explora tus plataformas y colecciones de RomM con sus portadas.
 - Busca en toda tu biblioteca (⌘K).
-- Filtra cada plataforma o colección por todos los juegos, solo descargados o solo no descargados.
+- Filtra cada plataforma o colección por "todos los juegos", "solo descargados" o "solo no descargados".
 - Descarga un juego, o todos los juegos que te faltan de una plataforma o colección.
 - Los juegos van directo a la carpeta correcta de ES-DE (por ejemplo `roms/gba`). Los juegos de varios archivos se descomprimen solos.
-- Guarda para ES-DE las portadas, capturas de pantalla, marquesinas y otras imágenes, además de los detalles de cada juego en RomM. Tú eliges qué tipos de imágenes descargar.
-- Actualiza las imágenes y los detalles de los juegos que ya descargaste, sin volver a descargarlos.
+- Descarga de tu servidor de RomM las portadas, capturas de pantalla, marquesinas y otras imágenes, además de los detalles de cada juego para que no tengas que hacer scrapping. Tú eliges qué cosas quieres descargar.
+- Actualiza las imágenes y los detalles de los juegos que ya descargaste, sin volver a descargarlos. En caso de que cambies algo en RomM.
 - Ve qué archivos BIOS tienes y descarga los que faltan a donde los esperan RetroArch, PCSX2, ARMSX2 y Dolphin.
 - Cada plataforma de RomM usa por defecto el nombre de carpeta de ES-DE. Si prefieres, puedes elegir una de tus propias carpetas.
 - Encuentra tus carpetas de ES-DE, RetroArch, PCSX2, ARMSX2 y Dolphin y las llena para que las confirmes.
-- Una cola de descargas que puedes cancelar o reintentar.
+- Una lista de descargas que puedes cancelar o reintentar.
 - Temas claro y oscuro.
-- En inglés y español (México).
+- En español y en inglés.
 - **Por ahora solo para macOS.** Hay planes de versiones para Linux y Windows.
 
 ## Instalación
@@ -37,16 +39,10 @@ Puedes descargar el dmg o compilarla desde el código fuente.
 
 1. Descarga el dmg y haz doble clic en él.
 2. Arrastra `BitoRomMES` a tu carpeta de Aplicaciones (opcional) o a donde quieras.
-3. Ábrela. Lo más probable es que macOS la bloquee la primera vez, porque la app no está firmada ni notarizada por Apple. Esto es normal en un proyecto pequeño de código abierto.
-4. Ve a **Configuración del Sistema > Privacidad y seguridad**, baja hasta el mensaje que dice que se bloqueó BitoRomMES y haz clic en **Abrir de todos modos**. Confirma cuando te lo pida.
+3. Ábrela. Lo más probable es que macOS la bloquee la primera vez, porque la app no está firmada ni notarizada por Apple.
+4. Ve a **Configuración del Sistema > Privacidad y seguridad**, baja hasta el mensaje que dice que se bloqueó BitoRomMES y haz clic en **Abrir de todos modos**. Confirma cuando te lo pida. Si tu Mac está en un sistema anterior a macOS 27, puede que estos pasos sean distintos.
 
 Solo tienes que hacer esto una vez. Si prefieres no usar una app sin firmar, puedes compilarla tú mismo desde el código fuente (abajo).
-
-Avanzado: en lugar de eso, puedes quitar la marca de cuarentena desde la Terminal:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/BitoRomMES.app
-```
 
 ### Ejecutar desde el código fuente
 
@@ -75,7 +71,7 @@ Para compilar la app tú mismo, ejecuta `./build.sh`. La app queda en `dist/Bito
 - **Carpetas por plataforma:** revisa en qué carpeta se descarga cada plataforma de RomM. Por defecto se usa el nombre de ES-DE.
 - **Explora:** elige una plataforma o colección en la barra lateral, o busca con ⌘K. Haz clic en un juego para ver sus detalles.
 - **Descarga:** haz clic en el botón de descarga en la portada de un juego, o en **Descargar juego** en sus detalles. Usa **Descargar todo** para bajar todos los juegos que todavía no tienes.
-- **BIOS:** abre **BIOS** arriba, haz clic en **Seleccionar faltantes** y luego en **Descargar seleccionados**.
+- **BIOS:** abre **BIOS** arriba, haz clic en **Seleccionar faltantes** y luego en **Descargar seleccionados**, o selecciona solo los que quieres descargar.
 - **Descargas:** abre **Descargas** arriba para ver el progreso, cancelar o reintentar las descargas fallidas.
 - **Reinicia ES-DE** (o actualiza sus listas de juegos) para ver los juegos nuevos.
 - Puedes cambiar todo esto después en **Configuración**.
