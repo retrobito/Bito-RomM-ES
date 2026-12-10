@@ -1,18 +1,17 @@
 """
-Downloads panel: everything queued, running, and finished, with overall
+Downloads page: everything queued, running, and finished, with overall
 progress and buttons to cancel, retry, and clear.
 """
 
 from typing import Dict
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
-    QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ui.theme import theme
-from ui.widgets import ACTIVE_COLOR, ERROR_COLOR, set_item_icon, set_text_color
+from ui.widgets import ACTIVE_COLOR, ERROR_COLOR, page_header, set_item_icon, set_text_color
 from ui.download_manager import (
     BIOS, CANCELLED, DONE, EXTRAS, FAILED, QUEUED, RUNNING, SKIPPED,
     DownloadManager, Job,
@@ -65,28 +64,22 @@ def format_size(size: int) -> str:
     return f"{size:.1f} TB"
 
 
-class DownloadsPanel(QWidget):
-    close_requested = pyqtSignal()
-
+class DownloadsPage(QWidget):
     def __init__(self, manager: DownloadManager, parent=None):
         super().__init__(parent)
-        self.setObjectName("DownloadsPanel")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.manager = manager
         self._items: Dict[int, QTreeWidgetItem] = {}
         self._status: Dict[int, str] = {}  # last status shown, per job id
         self._queued = 0  # how many jobs are waiting, kept up to date in _refresh
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 12, 24, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(32, 20, 32, 20)
+        layout.setSpacing(12)
+
+        page_header(layout, "Downloads")
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        title = QLabel("Downloads")
-        title.setProperty("role", "section")
-        top.addWidget(title)
-        top.addSpacing(8)
         self.summary = QLabel("No downloads")
         self.summary.setProperty("role", "muted")
         top.addWidget(self.summary)
@@ -106,12 +99,6 @@ class DownloadsPanel(QWidget):
         for b in (self.cancel_selected_btn, self.cancel_all_btn, self.retry_btn, self.clear_btn):
             b.setAutoDefault(False)
             top.addWidget(b)
-        close_btn = QToolButton()
-        close_btn.setIcon(theme.icon("x", "muted"))
-        close_btn.setIconSize(QSize(16, 16))
-        close_btn.setToolTip("Hide downloads")
-        close_btn.clicked.connect(self.close_requested.emit)
-        top.addWidget(close_btn)
         layout.addLayout(top)
 
         self.tree = QTreeWidget()
@@ -125,7 +112,7 @@ class DownloadsPanel(QWidget):
         header.setSectionResizeMode(COL_PLATFORM, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Stretch)
         self.tree.itemSelectionChanged.connect(self._update_buttons)
-        layout.addWidget(self.tree)
+        layout.addWidget(self.tree, 1)
 
         manager.jobs_added.connect(self._on_jobs_added)
         manager.job_changed.connect(self._on_job_changed)

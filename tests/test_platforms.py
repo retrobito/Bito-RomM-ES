@@ -242,3 +242,26 @@ class FolderMappingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShortPlatformNameTests(unittest.TestCase):
+    def test_long_names_are_shortened(self):
+        from platforms.names import short_platform_name
+        self.assertEqual(short_platform_name("Nintendo Entertainment System", "nes"), "NES")
+        self.assertEqual(short_platform_name("Super Nintendo Entertainment System", "snes"), "SNES")
+        self.assertEqual(short_platform_name("Sega Master System/Mark III", "sms"), "Sega Master System")
+        # By name alone, when the slug isn't one we know
+        self.assertEqual(short_platform_name("Super Nintendo Entertainment System", "custom"), "SNES")
+
+    def test_names_up_to_the_limit_are_kept(self):
+        from platforms.names import short_platform_name
+        for name in ["Turbografx-16/PC Engine CD", "Sega Mega Drive/Genesis", "PlayStation 2"]:
+            self.assertEqual(short_platform_name(name), name)
+
+    def test_unknown_long_names_fall_back(self):
+        from platforms.names import short_platform_name, MAX_LENGTH
+        self.assertEqual(short_platform_name("Some Very Long Console Name/Other Name"),
+                         "Some Very Long Console Name")
+        self.assertEqual(short_platform_name("Long Console Name (Extra Region Note)"),
+                         "Long Console Name")
+        self.assertLessEqual(len(short_platform_name("A/" + "B" * 40)), MAX_LENGTH)

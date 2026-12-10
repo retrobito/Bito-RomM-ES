@@ -65,6 +65,7 @@ def _tokens(dark: bool) -> Dict[str, str]:
         "sidebar": mix("#000000", BROWN, 0.16) if dark else shade(0.05),
         "panel": mix("#000000", BROWN, 0.10) if dark else shade(0.035),
         "surface": shade(0.06 if dark else 0.045),
+        "drawer": mix("#000000", BROWN, 0.24) if dark else shade(0.09),
         "hover": shade(0.10 if dark else 0.08),
         "pressed": shade(0.16 if dark else 0.13),
         "border": shade(0.14 if dark else 0.16),
@@ -306,6 +307,7 @@ QLabel[role="caption"] {{
     color: {t['muted']}; font-size: 11px; font-weight: 600; letter-spacing: 2px;
 }}
 QLabel[role="title"] {{ font-size: 46px; font-weight: 300; }}
+QLabel[role="platform-title"] {{ font-size: 46px; font-weight: 700; }}
 QLabel[role="page-title"] {{ font-size: 30px; font-weight: 300; }}
 QLabel[role="section"] {{ font-size: 17px; font-weight: 600; }}
 QLabel[role="accent"] {{ color: {t['accent']}; }}
@@ -547,7 +549,6 @@ QDockWidget::title {{
     padding: 8px 14px;
     text-align: left;
 }}
-QWidget#DownloadsPanel {{ background: {t['panel']}; }}
 
 /* Notices */
 QFrame#NoticeBar {{
@@ -566,11 +567,11 @@ QFrame#NoticeBar QLabel {{ background: transparent; }}
 
 /* Game detail panel */
 QFrame#GameDetail {{
-    background: {t['panel']};
+    background: {t['drawer']};
     border: none;
-    border-top: 1px solid {t['border']};
+    border-top: 3px solid {t['accent']};
 }}
-QLabel#DetailCover {{ background: {t['surface']}; border-radius: 6px; color: {t['muted']}; }}
+QLabel#DetailCover {{ background: {t['bg']}; border-radius: 6px; color: {t['muted']}; }}
 """
 
 

@@ -16,6 +16,7 @@ from PyQt6.QtGui import QAction, QImage, QKeySequence, QPainter, QPainterPath, Q
 
 from app_info import APP_NAME
 from config.settings import AppSettings
+from platforms.names import short_platform_name
 from api.romm_client import RomMClient, RomMError
 from ui.settings_page import SettingsPage
 from ui.game_browser import GameBrowser
@@ -24,7 +25,7 @@ from ui.setup_view import SetupView
 from ui.bios_page import BiosPage
 from ui.widgets import NoticeBar
 from ui.download_manager import DownloadManager, QUEUED, RUNNING
-from ui.downloads_panel import DownloadsPanel
+from ui.downloads_panel import DownloadsPage
 from ui.theme import theme, divider
 from ui import macos
 from utils.downloader import Downloader
@@ -198,7 +199,7 @@ class MainWindow(QMainWindow):
         self.collections = []
         self._load_generation = 0  # ignore results from superseded loads
         self._library_mode = self.PLATFORMS
-        self._selection = None  # ("platform" | "collection" | "all", id) shown in the browser
+        self._selection = None  # ("platform" | "collection", id) shown in the browser
         self._top_spacers = []  # space kept clear of the macOS window buttons
         
         self.setWindowTitle(APP_NAME)
@@ -284,9 +285,6 @@ class MainWindow(QMainWindow):
             self.menuBar().actions()[0].menu().actions()[0], settings_action)
 
         view_menu = self.menuBar().addMenu("View")
-        all_action = QAction("All Games", self)
-        all_action.triggered.connect(self._show_all_games)
-        view_menu.addAction(all_action)
         refresh_action = QAction("Refresh Library", self)
         refresh_action.setShortcut(QKeySequence.StandardKey.Refresh)
         refresh_action.triggered.connect(self._load_data)
@@ -294,7 +292,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         downloads_action = QAction("Show Downloads", self)
         downloads_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        downloads_action.triggered.connect(self.downloads_btn.toggle)
+        downloads_action.triggered.connect(self._show_downloads_page)
         view_menu.addAction(downloads_action)
 
         find = QShortcut(QKeySequence("Ctrl+K"), self)
@@ -408,7 +406,7 @@ class MainWindow(QMainWindow):
         self.sync_btn = self._top_button("Sync Saves", "sync", "Compare and sync save files with RomM")
         self.sync_btn.clicked.connect(self._show_sync_page)
         self.downloads_btn = self._top_button("Downloads", "download", "Show the download queue")
-        self.downloads_btn.toggled.connect(self._set_downloads_visible)
+        self.downloads_btn.clicked.connect(self._show_downloads_page)
         for button in (self.bios_btn, self.sync_btn, self.downloads_btn):
             bar.addWidget(button)
         bar.addStretch()
@@ -427,7 +425,7 @@ class MainWindow(QMainWindow):
         notice_row.addWidget(self.notice)
         column.addLayout(notice_row)
 
-        # The page being shown, with the downloads panel below it
+        # The page being shown
         self.pages = QStackedWidget()
         self.game_browser = GameBrowser(self.client, self.settings, self.downloads)
         self.pages.addWidget(self.game_browser)
@@ -435,6 +433,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.bios_page)
         self.sync_page = SyncPage(self.client, self.settings)
         self.pages.addWidget(self.sync_page)
+        self.downloads_page = DownloadsPage(self.downloads)
+        self.pages.addWidget(self.downloads_page)
         self.settings_page = SettingsPage(self.settings)
         self.settings_page.saved.connect(self._on_settings_saved)
         self.settings_page.closed.connect(self._close_settings)
@@ -442,10 +442,7 @@ class MainWindow(QMainWindow):
         self._page_before_settings = self.game_browser
         self.pages.currentChanged.connect(lambda _i: self._update_nav())
 
-        self.vertical = QSplitter(Qt.Orientation.Vertical)
-        self.vertical.setChildrenCollapsible(False)
-        self.vertical.addWidget(self.pages)
-        column.addWidget(self.vertical, 1)
+        column.addWidget(self.pages, 1)
         return content
 
     def _top_button(self, text: str, icon: str, tip: str) -> QToolButton:
@@ -461,28 +458,10 @@ class MainWindow(QMainWindow):
         return button
 
     def _setup_downloads(self):
-        """Downloads panel below the page; opens itself when several jobs are queued"""
-        self.downloads_panel = DownloadsPanel(self.downloads)
-        self.downloads_panel.close_requested.connect(lambda: self.downloads_btn.setChecked(False))
-        self.vertical.addWidget(self.downloads_panel)
-        self.vertical.setStretchFactor(0, 1)
-        self.vertical.setStretchFactor(1, 0)
-        self.downloads_panel.hide()
-
-        self.downloads.jobs_added.connect(self._on_jobs_added)
+        """Keep the Downloads button's count of unfinished jobs up to date"""
+        self.downloads.jobs_added.connect(lambda jobs: self._update_downloads_title())
         self.downloads.job_changed.connect(lambda job: self._update_downloads_title())
         self.downloads.jobs_removed.connect(lambda ids: self._update_downloads_title())
-
-    def _set_downloads_visible(self, visible: bool):
-        self.downloads_panel.setVisible(visible)
-        if visible:
-            total = self.vertical.height()
-            self.vertical.setSizes([max(total - 260, 200), 260])
-
-    def _on_jobs_added(self, jobs: list):
-        if len(jobs) > 1:
-            self.downloads_btn.setChecked(True)
-        self._update_downloads_title()
 
     def _update_downloads_title(self):
         c = self.downloads.counts()
@@ -504,10 +483,10 @@ class MainWindow(QMainWindow):
     def _fill_library_list(self):
         self.library_list.clear()
         if self._library_mode == self.PLATFORMS:
-            entries = [("all", None, "All Games", None)]
-            for platform in self.platforms:
-                name = platform.get("name", platform.get("slug", "Unknown"))
-                entries.append(("platform", platform.get("id"), name, platform))
+            entries = [
+                ("platform", p.get("id"),
+                 short_platform_name(p.get("name") or p.get("slug") or "Unknown", p.get("slug")), p)
+                for p in self.platforms]
         else:
             entries = [("collection", c.get("id"), c.get("name", "Unknown"), c)
                        for c in self.collections]
@@ -516,7 +495,8 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, (kind, key, data))
             if kind == "platform":
                 count = data.get("rom_count", 0)
-                item.setToolTip(f"{name}: {count} game{'s' if count != 1 else ''}")
+                full = data.get("name") or name
+                item.setToolTip(f"{full}: {count} game{'s' if count != 1 else ''}")
             self.library_list.addItem(item)
             if self._selection == (kind, key) and self.pages.currentWidget() is self.game_browser:
                 item.setSelected(True)
@@ -526,9 +506,7 @@ class MainWindow(QMainWindow):
         kind, key, data = item.data(Qt.ItemDataRole.UserRole)
         self._selection = (kind, key)
         self.pages.setCurrentWidget(self.game_browser)
-        if kind == "all":
-            self.game_browser.load_all_games()
-        elif kind == "platform":
+        if kind == "platform":
             self.game_browser.load_platform(data)
         else:
             self.game_browser.load_collection(data)
@@ -537,6 +515,7 @@ class MainWindow(QMainWindow):
         page = self.pages.currentWidget()
         self.bios_btn.setChecked(page is self.bios_page)
         self.sync_btn.setChecked(page is self.sync_page)
+        self.downloads_btn.setChecked(page is self.downloads_page)
         self.settings_btn.setChecked(page is self.settings_page)
         if page is not self.game_browser:
             self.library_list.clearSelection()
@@ -569,13 +548,6 @@ class MainWindow(QMainWindow):
     def _on_load_error(self, error: str):
         self.notice.show_notice(f"Couldn't load your library: {error}", "error",
                                 actions=[("Try Again", self._load_data)])
-    
-    def _show_all_games(self):
-        self._set_library_mode(self.PLATFORMS)
-        self._selection = ("all", None)
-        self.pages.setCurrentWidget(self.game_browser)
-        self._fill_library_list()
-        self.game_browser.load_all_games()
     
     def _on_search(self):
         query = self.search.edit.text().strip()
@@ -628,6 +600,9 @@ class MainWindow(QMainWindow):
 
     def _show_sync_page(self):
         self._show_page(self.sync_page)
+
+    def _show_downloads_page(self):
+        self._show_page(self.downloads_page)
     
     def closeEvent(self, event):
         """Clean up when window closes"""
