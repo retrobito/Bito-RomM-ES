@@ -14,8 +14,9 @@ from config.settings import AppSettings
 from api.romm_client import RomMClient
 from ui.paths_form import PathsForm
 from ui.platform_folders import PlatformFoldersTable
-from ui.widgets import NoticeBar, StatusText, FIELD_MIN_WIDTH, wide_form, wide_line_edit, section, page_header
+from ui.widgets import NoticeBar, SegmentedControl, StatusText, FIELD_MIN_WIDTH, wide_form, wide_line_edit, section, page_header
 from ui import threads
+from ui.theme import theme
 
 
 class ConnectionTestThread(QThread):
@@ -119,6 +120,17 @@ class SettingsPage(QWidget):
         self.platform_table.refresh_requested.connect(self._refresh_platforms)
         tabs.addTab(self.platform_table, "Platform Directory Mapping")
 
+        # Appearance
+        appearance_tab = QWidget()
+        appearance_layout = QVBoxLayout(appearance_tab)
+        form = section(appearance_layout, "Appearance",
+                       "Auto follows your system's light or dark setting.")
+        self.theme_choice = SegmentedControl([("auto", "Auto"), ("dark", "Dark"), ("light", "Light")])
+        self.theme_choice.changed.connect(theme.set_mode)  # preview right away
+        form.addRow("Theme:", self.theme_choice)
+        appearance_layout.addStretch()
+        tabs.addTab(appearance_tab, "Appearance")
+
         layout.addWidget(tabs, 1)
         self.tabs = tabs
 
@@ -128,12 +140,18 @@ class SettingsPage(QWidget):
         self.conn_status.setText("")
         self.url_input.setText(self.settings.server_url)
         self.api_key_input.setText(self.settings.api_key)
+        self.theme_choice.set_value(self.settings.theme)
         self.paths_form.load(self.settings)
         self.platform_table.set_roms_folder(self.settings.roms_folder, rescan=True)
         if platforms:
             self.platform_table.set_platforms(platforms, self.settings.platform_folders)
         else:
             self._refresh_platforms()
+
+    def hideEvent(self, event):
+        # Leaving without saving (Cancel or the sidebar) undoes a previewed theme
+        theme.set_mode(self.settings.theme)
+        super().hideEvent(event)
 
     def _test_connection(self):
         url = self.url_input.text().strip()
@@ -178,5 +196,7 @@ class SettingsPage(QWidget):
         self.settings.api_key = api_key
         self.paths_form.apply(self.settings)
         self.settings.platform_folders = self.platform_table.overrides()
+        self.settings.theme = self.theme_choice.value() or "auto"
+        theme.set_mode(self.settings.theme)
         self.notice.hide()
         self.saved.emit()

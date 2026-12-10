@@ -41,11 +41,12 @@ def main():
     
     # Set macOS-specific attributes
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
-    # Colours, typeface and icons (follows the system's light/dark setting)
-    theme.setup(app)
-    
     # Load settings
     settings = AppSettings()
+
+    # Colours, typeface and icons (the Theme setting: auto, dark or light)
+    theme.set_mode(settings.theme)
+    theme.setup(app)
     
     # Show main window (it shows first-run setup itself when needed)
     window = MainWindow(settings)

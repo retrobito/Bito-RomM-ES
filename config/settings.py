@@ -57,6 +57,8 @@ DEFAULTS: Dict[str, Any] = {
     "esde_media_types": list(MEDIA_FOLDERS),
     # RomM platform slug -> ROM folder name, only where the user changed it
     "platform_folders": {},
+    # Colour scheme: "auto" follows the system, or "dark" / "light"
+    "theme": "auto",
     "configured": False
 }
 
@@ -284,6 +286,20 @@ class AppSettings:
     @esde_media_types.setter
     def esde_media_types(self, value: list):
         self._settings["esde_media_types"] = [f for f in MEDIA_FOLDERS if f in set(value)]
+        self.save()
+
+    # Appearance
+    THEMES = ("auto", "dark", "light")
+
+    @property
+    def theme(self) -> str:
+        """auto (follow the system), dark, or light"""
+        value = self._settings.get("theme", "auto")
+        return value if value in self.THEMES else "auto"
+
+    @theme.setter
+    def theme(self, value: str):
+        self._settings["theme"] = value if value in self.THEMES else "auto"
         self.save()
 
     # Platform folders

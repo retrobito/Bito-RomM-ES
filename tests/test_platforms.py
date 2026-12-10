@@ -182,6 +182,16 @@ class MigrationTests(unittest.TestCase):
             b = AppSettings(config_dir=Path(tmp) / "b", cache_dir=Path(tmp) / "cb")
             self.assertEqual(b.bios_folder, "")
 
+    def test_theme_defaults_to_auto_and_is_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = dict(config_dir=Path(tmp) / "c", cache_dir=Path(tmp) / "cc")
+            settings = AppSettings(**dirs)
+            self.assertEqual(settings.theme, "auto")
+            settings.theme = "light"
+            self.assertEqual(AppSettings(**dirs).theme, "light")
+            settings.theme = "purple"
+            self.assertEqual(settings.theme, "auto")
+
 
 
 class FolderMappingTests(unittest.TestCase):
