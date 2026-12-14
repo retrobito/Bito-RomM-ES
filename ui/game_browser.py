@@ -3,7 +3,7 @@ Game browsing widget with grid view and lazy loading
 """
 
 import shutil
-
+from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtWidgets import (
@@ -19,12 +19,12 @@ from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
 from i18n import N_, ntr, tr
 from platforms.names import short_platform_name
-from utils.downloader import Downloader, FolderUnavailable, require_folder
+from utils.downloader import Downloader
 from ui.download_manager import FAILED, RUNNING, DownloadManager
 from ui.downloads_panel import format_size, job_status_text
 from ui.game_detail import GameDetailWidget
 from ui.theme import CREAM, divider, repolish, theme
-from ui.widgets import NoticeBar
+from ui.widgets import NoticeBar, button_text
 from ui import icons, threads
 
 
@@ -475,13 +475,14 @@ class _OutsideClickWatcher(QObject):
 
 class GameBrowser(QWidget):
     """Main game browsing widget with lazy loading"""
-    
+
+    clean_eject_requested = pyqtSignal(str)  # card id
+
     def __init__(self, client: RomMClient, settings: AppSettings, manager: DownloadManager):
         super().__init__()
         self.client = client
         self.settings = settings
         self.manager = manager
-        self.downloader = Downloader(client, settings)
         self.current_roms = []
         self.cards = {}  # rom_id -> GameCard
         self.active_loaders = []  # Active cover loader threads
@@ -492,17 +493,44 @@ class GameBrowser(QWidget):
         self._outside_click_watcher = _OutsideClickWatcher(self)
         
         self._setup_ui()
-        
+        self._update_eject_button()
+
         # Timer for debouncing scroll events
         self.scroll_timer = QTimer()
         self.scroll_timer.setSingleShot(True)
         self.scroll_timer.timeout.connect(self._load_visible_covers)
     
+    @property
+    def downloader(self) -> Downloader:
+        """Downloads to the current destination (this computer or an SD card)"""
+        return self.manager.downloader
+
     def set_client(self, client: RomMClient):
         """Use a new RomM connection (after settings change)"""
         self.client = client
-        self.downloader = Downloader(client, self.settings)
         self.detail_widget.set_client(client)
+
+    def on_destination_changed(self):
+        """Show which games are on the new destination, and its downloads"""
+        d = self.downloader
+        for rom_id, card in self.cards.items():
+            card.is_downloaded = d.is_rom_downloaded(card.rom)
+            card.set_job(self.manager.last_job_for_rom(rom_id))
+        self.notice.hide()  # a confirmation was about the previous destination
+        if self.filter_key != "all":
+            self._apply_filter()
+        self.detail_widget.on_destination_changed()
+        self._update_eject_button()
+
+    def _update_eject_button(self):
+        """Clean & Eject is offered next to Download All while downloading to a connected card"""
+        target = self.downloader.settings
+        show = bool(target.is_card and target.connected)
+        self.eject_btn.setVisible(show)
+        if show:
+            self.eject_btn.setToolTip(tr(
+                "Delete the hidden files macOS leaves on “{name}”, then eject it",
+                name=target.target_name))
 
     FILTERS = [
         ("all", N_("All Games")),
@@ -523,6 +551,17 @@ class GameBrowser(QWidget):
         self.title_label = ElidedLabel("")
         self.title_label.setProperty("role", "platform-title")
         title_row.addWidget(self.title_label, 1)
+
+        # Clean & Eject for the card being downloaded to (hidden otherwise)
+        self.eject_btn = QPushButton(" " + button_text(tr("Clean & Eject")))
+        self.eject_btn.setIcon(theme.icon("eject"))
+        self.eject_btn.setIconSize(QSize(18, 18))
+        self.eject_btn.setAutoDefault(False)
+        self.eject_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.eject_btn.clicked.connect(
+            lambda: self.clean_eject_requested.emit(self.downloader.target_id))
+        title_row.addWidget(self.eject_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addSpacing(10)
 
         # "Download All", with artwork updates for games you already have in its menu
         self.bulk_btn = QPushButton(" " + tr("Download All"))
@@ -604,21 +643,24 @@ class GameBrowser(QWidget):
 
     def _on_jobs_added(self, jobs: list):
         for job in jobs:
+            if not self.manager.is_current(job):
+                continue
             card = self.cards.get(job.rom_id) if job.rom_id is not None else None
             if card is not None:
                 card.set_job(job)
 
     def _on_job_changed(self, job):
+        if not self.manager.is_current(job):
+            return
         card = self.cards.get(job.rom_id) if job.rom_id is not None else None
         if card is not None and (card.job is None or card.job is job or card.job.finished):
             card.set_job(job)
 
     def _download_one(self, rom: dict):
         """The download button on a cover"""
-        try:
-            require_folder(self.settings.roms_folder, tr("ROMs folder"))
-        except FolderUnavailable as e:
-            self.notice.show_notice(str(e), "error")
+        problem = self.downloader.folder_problem("roms")
+        if problem:
+            self.notice.show_notice(problem, "error")
             return
         self.manager.enqueue_roms([rom])
 
@@ -727,8 +769,8 @@ class GameBrowser(QWidget):
         self.current_roms = roms
         
         jobs = {}
-        for job in self.manager.jobs:  # latest job per game
-            if job.rom_id is not None:
+        for job in self.manager.jobs:  # latest job per game, for this destination
+            if job.rom_id is not None and self.manager.is_current(job):
                 jobs[job.rom_id] = job
         for rom in roms:
             is_downloaded = self.downloader.is_rom_downloaded(rom)
@@ -797,8 +839,9 @@ class GameBrowser(QWidget):
     
     def load_platform(self, platform: dict):
         """Load games for a platform"""
-        self.title_label.set_full_text(
-            short_platform_name(platform.get("name") or tr("Platform"), platform.get("slug")))
+        name = short_platform_name(platform.get("name") or tr("Platform"), platform.get("slug"))
+        self.title_label.set_full_text(name)
+        self._source = tr("the {name} platform", name=name)
         self.count_label.setText(tr("LOADING…"))
         self._hide_detail()
         
@@ -809,7 +852,9 @@ class GameBrowser(QWidget):
     
     def load_collection(self, collection: dict):
         """Load games for a collection"""
-        self.title_label.set_full_text(collection.get("name", tr("Collection")))
+        name = collection.get("name", tr("Collection"))
+        self.title_label.set_full_text(name)
+        self._source = tr("the “{name}” collection", name=name)
         self.count_label.setText(tr("LOADING…"))
         self._hide_detail()
         
@@ -821,6 +866,7 @@ class GameBrowser(QWidget):
     def search_games(self, query: str):
         """Search for games"""
         self.title_label.set_full_text(f"“{query}”")
+        self._source = tr("the search results for “{query}”", query=query)
         self.count_label.setText(tr("SEARCHING…"))
         self._hide_detail()
         
@@ -847,18 +893,21 @@ class GameBrowser(QWidget):
     # Bulk downloads
 
     def _view_name(self) -> str:
-        return self.title_label.full_text()
+        """What's being shown, for prompts, e.g. the “Favourites” collection"""
+        return getattr(self, "_source", "") or self.title_label.full_text()
 
     def _download_all(self):
         roms = self.current_roms
-        try:
-            roms_root = require_folder(self.settings.roms_folder, tr("ROMs folder"))
-        except FolderUnavailable as e:
-            self.notice.show_notice(str(e), "error")
+        d = self.downloader  # the confirmation is for this destination
+        problem = d.folder_problem("roms")
+        if problem:
+            self.notice.show_notice(problem, "error")
             return
+        # The card's ROMs folder may not exist until the first download
+        roms_root = d.settings.mount if d.is_card else Path(d.settings.roms_folder)
 
         busy = self.manager.active_rom_ids()
-        have_ids = {r.get("id") for r in roms if self.downloader.is_rom_downloaded(r)}
+        have_ids = {r.get("id") for r in roms if d.is_rom_downloaded(r)}
         missing = [r for r in roms if r.get("id") not in have_ids and r.get("id") not in busy]
         if not missing:
             self.notice.show_notice(tr(
@@ -869,6 +918,15 @@ class GameBrowser(QWidget):
         size = sum(int(r.get("fs_size_bytes") or 0) for r in missing)
         free = shutil.disk_usage(roms_root).free
         largest = max(int(r.get("fs_size_bytes") or 0) for r in missing)
+        if size + largest > free and d.is_card:
+            self.notice.show_notice(ntr(
+                "Not enough space: this game needs {size}, but "
+                "only {free} is free on “{dest}”.",
+                "Not enough space: these {n} games need {size}, but "
+                "only {free} is free on “{dest}”.",
+                len(missing), size=format_size(size), free=format_size(free),
+                dest=d.target_name), "error")
+            return
         if size + largest > free:
             # Multi-file games are briefly stored twice (zip + unpacked)
             self.notice.show_notice(ntr(
@@ -879,22 +937,36 @@ class GameBrowser(QWidget):
                 len(missing), size=format_size(size), free=format_size(free)), "error")
             return
 
-        text = ntr("<b>Download {n} game from {name}?</b> {size} ({free} free).",
-                   "<b>Download {n} games from {name}?</b> {size} ({free} free).",
-                   len(missing), name=self._view_name(),
-                   size=format_size(size), free=format_size(free))
+        if d.is_card:
+            text = ntr("<b>Download {n} game from {name} to “{dest}”?</b> {size} ({free} free).",
+                       "<b>Download {n} games from {name} to “{dest}”?</b> {size} ({free} free).",
+                       len(missing), name=self._view_name(), dest=d.target_name,
+                       size=format_size(size), free=format_size(free))
+        else:
+            text = ntr("<b>Download {n} game from {name}?</b> {size} ({free} free).",
+                       "<b>Download {n} games from {name}?</b> {size} ({free} free).",
+                       len(missing), name=self._view_name(),
+                       size=format_size(size), free=format_size(free))
         if have_ids:
             text += " " + ntr("{n} game you already have will be skipped.",
                               "{n} games you already have will be skipped.", len(have_ids))
-        text += " " + tr("Artwork and game details are saved with each game.")
+        if d.saves_extras:
+            text += " " + tr("Artwork and game details are saved with each game.")
         self.notice.show_notice(text, "question",
-                                actions=[(tr("Download"), lambda: self.manager.enqueue_roms(missing))],
+                                actions=[(tr("Download"),
+                                          lambda: self.manager.enqueue_roms(missing, downloader=d))],
                                 dismiss=tr("Cancel"))
 
     def _update_all(self):
+        d = self.downloader
+        if not d.saves_extras:
+            self.notice.show_notice(tr(
+                "“{dest}” has no ES-DE folders, so no artwork or game details are saved "
+                "to it. Set them in SD Cards & Drives.", dest=d.target_name), "info")
+            return
         busy = self.manager.active_rom_ids()
         have = [r for r in self.current_roms
-                if r.get("id") not in busy and self.downloader.is_rom_downloaded(r)]
+                if r.get("id") not in busy and d.is_rom_downloaded(r)]
         if not have:
             self.notice.show_notice(
                 tr("You haven't downloaded any games from {name} yet.", name=self._view_name()),
@@ -908,7 +980,8 @@ class GameBrowser(QWidget):
                          "artwork you already have is replaced with RomM's.")
         self.notice.show_notice(
             text, "question",
-            actions=[(tr("Update"), lambda: self.manager.enqueue_roms(have, artwork_only=True))],
+            actions=[(tr("Update"), lambda: self.manager.enqueue_roms(
+                have, artwork_only=True, downloader=d))],
             dismiss=tr("Cancel"))
     
     def cleanup(self):

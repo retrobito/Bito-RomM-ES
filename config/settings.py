@@ -6,8 +6,9 @@ import copy
 import json
 import os
 import shutil
+import uuid
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 from platformdirs import user_data_dir, user_config_dir
 
 from utils.download_index import DownloadIndex
@@ -62,8 +63,15 @@ DEFAULTS: Dict[str, Any] = {
     "theme": "auto",
     # Language: "auto" follows the system, or "en" / "es"
     "language": "auto",
+    # SD cards and external drives the user added (see config.cards). Each
+    # has its own folders and platform folders; nothing above applies to them.
+    "cards": [],
+    # Where downloads go: "local" (the folders above) or a card's id
+    "destination": "local",
     "configured": False
 }
+
+LOCAL = "local"
 
 
 def migrate(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -106,7 +114,21 @@ def migrate(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class AppSettings:
-    """Manages application settings and configuration"""
+    """
+    Manages application settings and configuration.
+
+    It is also the "This Mac" download destination: the downloader reads its
+    folder properties. A card's destination (config.cards.CardTarget) has the
+    same properties, pointing inside the card.
+    """
+
+    target_id = LOCAL
+    is_card = False
+
+    @property
+    def target_name(self) -> str:
+        from config.cards import local_name
+        return local_name()
 
     def __init__(self, config_dir: Optional[Path] = None, cache_dir: Optional[Path] = None,
                  legacy_config_dir: Optional[Path] = None,
@@ -356,6 +378,58 @@ class AppSettings:
         """ES-DE media folder for a platform, e.g. <media>/snes/covers"""
         local_folder = self.get_local_platform_folder(platform, fs_slug)
         return Path(self.esde_media_path) / local_folder / kind
+
+    # SD cards and external drives
+
+    @property
+    def cards(self) -> List[Dict[str, Any]]:
+        """The cards the user added, in the order they were added (copies)"""
+        return copy.deepcopy(self._settings.get("cards", []))
+
+    def card(self, card_id: str) -> Optional[Dict[str, Any]]:
+        return next((c for c in self.cards if c.get("id") == card_id), None)
+
+    @staticmethod
+    def new_card_id() -> str:
+        return "card-" + uuid.uuid4().hex[:12]
+
+    def save_card(self, card: Dict[str, Any]):
+        """Add a card, or replace the saved card with the same id"""
+        cards = self._settings.setdefault("cards", [])
+        card = copy.deepcopy(card)
+        for i, existing in enumerate(cards):
+            if existing.get("id") == card.get("id"):
+                cards[i] = card
+                break
+        else:
+            cards.append(card)
+        self.save()
+
+    def forget_card(self, card_id: str):
+        """Remove a card and what the app remembers about it. Nothing on the card changes."""
+        self._settings["cards"] = [c for c in self._settings.get("cards", [])
+                                   if c.get("id") != card_id]
+        if self._settings.get("destination") == card_id:
+            self._settings["destination"] = LOCAL
+        self.save()
+        shutil.rmtree(self.card_data_dir(card_id), ignore_errors=True)
+
+    def card_data_dir(self, card_id: str) -> Path:
+        """Where the app keeps its own records about a card (on this computer)"""
+        return self.data_dir / "cards" / card_id
+
+    @property
+    def destination(self) -> str:
+        """Where downloads go: LOCAL, or the id of a saved card"""
+        value = self._settings.get("destination", LOCAL)
+        if value != LOCAL and self.card(value) is None:
+            return LOCAL
+        return value
+
+    @destination.setter
+    def destination(self, value: str):
+        self._settings["destination"] = value if self.card(value) is not None else LOCAL
+        self.save()
 
     def get_all_settings(self) -> Dict[str, Any]:
         """Get all settings as dictionary"""

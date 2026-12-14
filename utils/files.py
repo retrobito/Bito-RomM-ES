@@ -24,6 +24,16 @@ PLAYLIST_EXTENSION = ".m3u"
 EXTRACT_CHUNK = 1024 * 1024
 
 
+class FolderUnavailable(Exception):
+    """A folder the user chose isn't set, or isn't there (e.g. drive unplugged)"""
+
+
+def is_macos_junk(member_name: str) -> bool:
+    """A zip entry that only holds macOS's hidden files (__MACOSX/, .DS_Store, ._*)"""
+    parts = [p for p in member_name.replace("\\", "/").split("/") if p]
+    return any(p == "__MACOSX" or p == ".DS_Store" or p.startswith("._") for p in parts)
+
+
 def safe_name(name: str) -> str:
     """
     A single path component that is safe to create inside a folder.
@@ -88,17 +98,21 @@ def media_stem(entry: Path) -> str:
 # Multi-file games
 
 def extract_zip(zip_path: Path, target: Path,
-                progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
+                progress_callback: Optional[Callable[[int, int], None]] = None,
+                skip_macos_junk: bool = False) -> None:
     """
     Extract a zip into target, refusing members that would land outside it.
 
     progress_callback(done, total) is called as data is written, in
     uncompressed bytes. It may raise to stop the extraction.
+    skip_macos_junk: leave out __MACOSX/, .DS_Store and ._ files (for SD cards).
     """
     target.mkdir(parents=True, exist_ok=True)
     root = target.resolve()
     with zipfile.ZipFile(zip_path) as zf:
         members = zf.infolist()
+        if skip_macos_junk:
+            members = [m for m in members if not is_macos_junk(m.filename)]
         for member in members:
             dest = (target / member.filename).resolve()
             if dest != root and root not in dest.parents:

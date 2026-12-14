@@ -78,6 +78,75 @@ def local_folders(roms_folder: str) -> List[str]:
     return sorted((e.name for e in entries), key=str.casefold)
 
 
+# Other names people commonly give the same system's folder (other frontends,
+# handheld firmware, older ES versions), used to find a folder that's already
+# there. Only consulted when the ES-DE folder doesn't exist.
+FOLDER_ALIASES = {
+    "megadrive": ("genesis", "md"),
+    "genesis": ("megadrive", "md"),
+    "segacd": ("megacd",),
+    "megacd": ("segacd",),
+    "mastersystem": ("sms",),
+    "gamegear": ("gg",),
+    "dreamcast": ("dc",),
+    "gc": ("gamecube", "ngc"),
+    "psx": ("ps1", "ps", "playstation"),
+    "nes": ("famicom", "fc"),
+    "snes": ("sfc", "superfamicom"),
+    "sfc": ("snes",),
+    "nds": ("ds",),
+    "n3ds": ("3ds",),
+    "pcengine": ("tg16", "turbografx16", "pce"),
+    "tg16": ("pcengine", "turbografx16", "pce"),
+    "pcenginecd": ("tg-cd", "tgcd", "pcecd"),
+    "tg-cd": ("pcenginecd", "tgcd", "pcecd"),
+    "atarijaguar": ("jaguar",),
+    "atarilynx": ("lynx",),
+    "amstradcpc": ("cpc",),
+    "apple2": ("appleii",),
+    "ngp": ("neogeopocket",),
+    "ngpc": ("neogeopocketcolor",),
+    "neogeocd": ("ngcd",),
+    "wonderswan": ("ws",),
+    "wonderswancolor": ("wsc",),
+    "atari800": ("atari8bit",),
+    "windows": ("pc", "win"),
+}
+
+
+def folder_candidates(slug: str, fs_slug: Optional[str] = None) -> List[str]:
+    """
+    Folder names a platform's games may already be in, best first: the
+    ES-DE folder, then RomM's names for the platform, then common aliases.
+    """
+    default = default_folder(slug, fs_slug)
+    names = [default, fs_slug or "", slug, *FOLDER_ALIASES.get(default, ())]
+    result, seen = [], set()
+    for name in names:
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            result.append(name)
+    return result
+
+
+def found_folder(slug: str, fs_slug: Optional[str], existing: List[str],
+                 taken: set, case_insensitive: bool = CASE_INSENSITIVE_FOLDERS) -> Optional[str]:
+    """
+    An existing folder (from `existing`, as it's spelled there) for a platform
+    whose ES-DE folder isn't there, or None. `taken`: folder_key() of folders
+    other platforms use, which are never offered.
+    """
+    by_key = {folder_key(f, case_insensitive): f for f in existing}
+    candidates = folder_candidates(slug, fs_slug)
+    if folder_key(candidates[0], case_insensitive) in by_key:
+        return None  # the ES-DE folder is there: use it as is
+    for name in candidates[1:]:
+        key = folder_key(name, case_insensitive)
+        if key in by_key and key not in taken:
+            return by_key[key]
+    return None
+
+
 # Status of one platform's folder, in order of importance
 DUPLICATE, NOT_ESDE, EXISTS, NEW = "duplicate", "not-esde", "exists", "new"
 

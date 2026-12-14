@@ -48,7 +48,6 @@ class GameDetailWidget(QFrame):
         self.client = client
         self.settings = settings
         self.manager = manager
-        self.downloader = Downloader(client, settings)
         self.current_rom = None
         manager.job_changed.connect(self._on_job_changed)
         manager.jobs_added.connect(self._on_jobs_added)
@@ -155,10 +154,17 @@ class GameDetailWidget(QFrame):
         self.cover_label.setText(tr("Loading…"))
         self._load_cover()
     
+    @property
+    def downloader(self) -> Downloader:
+        """Downloads to the current destination (this computer or an SD card)"""
+        return self.manager.downloader
+
     def set_client(self, client: RomMClient):
         """Use a new RomM connection (after settings change)"""
         self.client = client
-        self.downloader = Downloader(client, self.settings)
+
+    def on_destination_changed(self):
+        self._refresh_state()
 
     def _set_status(self, text: str, icon: str = None, role: str = "text"):
         self.status_label.set_status(text, icon, role)
@@ -205,12 +211,17 @@ class GameDetailWidget(QFrame):
             self.download_btn.setEnabled(True)
             return
 
-        downloaded = self.downloader.is_rom_downloaded(rom)
+        d = self.downloader
+        downloaded = d.is_rom_downloaded(rom)
         if downloaded:
             self._set_button(tr("Update Artwork & Details"), "image", False)
+            # A card without ES-DE folders gets no artwork
+            self.download_btn.setEnabled(d.saves_extras)
         else:
             self._set_button(tr("Download Game"), "download", True)
-        self.download_btn.setEnabled(True)
+            self.download_btn.setEnabled(True)
+        self.download_btn.setToolTip(tr("Downloads to “{dest}”", dest=d.target_name)
+                                     if d.is_card else "")
 
         last = self.manager.last_job_for_rom(rom_id)
         if last is not None and last.status == FAILED:
@@ -222,14 +233,17 @@ class GameDetailWidget(QFrame):
             else:
                 self._set_status(text, "circle-check")
         elif downloaded:
-            self._set_status(tr("Downloaded"), "circle-check")
+            self._set_status(tr("On “{dest}”", dest=d.target_name) if d.is_card
+                             else tr("Downloaded"), "circle-check")
         elif last is not None and last.status == CANCELLED:
             self._set_status(tr("Download cancelled"), "x", "muted")
         else:
-            self._set_status(tr("Not downloaded"), None, "muted")
+            self._set_status(tr("Not on “{dest}”", dest=d.target_name) if d.is_card
+                             else tr("Not downloaded"), None, "muted")
 
     def _on_job_changed(self, job):
-        if self.current_rom and job.rom_id == self.current_rom.get("id"):
+        if (self.current_rom and job.rom_id == self.current_rom.get("id")
+                and self.manager.is_current(job)):
             self._refresh_state()
 
     def _on_jobs_added(self, jobs: list):
@@ -267,7 +281,8 @@ class GameDetailWidget(QFrame):
         if job is not None:
             self.manager.cancel(job)
         elif self.downloader.is_rom_downloaded(rom):
-            self.manager.enqueue_roms([rom], artwork_only=True)
+            if self.downloader.saves_extras:
+                self.manager.enqueue_roms([rom], artwork_only=True)
         else:
             self.manager.enqueue_roms([rom])
         self._refresh_state()

@@ -19,7 +19,7 @@ from ui.download_manager import (
     DownloadManager, Job,
 )
 
-COL_NAME, COL_PLATFORM, COL_STATUS = range(3)
+COL_NAME, COL_PLATFORM, COL_TARGET, COL_STATUS = range(4)
 
 # Job stage (English, as the downloader names it) -> text shown, through tr()
 STAGE_TEXT = {
@@ -107,14 +107,15 @@ class DownloadsPage(QWidget):
         layout.addLayout(top)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(3)
-        self.tree.setHeaderLabels([tr("Item"), tr("Platform"), tr("Status")])
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels([tr("Item"), tr("Platform"), tr("Download To"), tr("Status")])
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         header = self.tree.header()
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(COL_PLATFORM, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(COL_TARGET, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Stretch)
         self.tree.itemSelectionChanged.connect(self._update_buttons)
         layout.addWidget(self.tree, 1)
@@ -129,7 +130,9 @@ class DownloadsPage(QWidget):
         for job in jobs:
             label = KIND_LABEL.get(job.kind)
             name = tr(label, name=job.title) if label else job.title
-            item = QTreeWidgetItem([name, job.platform, ""])
+            item = QTreeWidgetItem([name, job.platform, job.target_name, ""])
+            if job.target_id != "local":
+                set_item_icon(item, COL_TARGET, "sd-card", "accent")
             item.setData(COL_NAME, Qt.ItemDataRole.UserRole, job.id)
             self._items[job.id] = item
             items.append(item)

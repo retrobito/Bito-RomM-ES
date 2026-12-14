@@ -31,6 +31,7 @@ It just lets you browse your RomM library and click a button to download a game,
 - Each RomM platform uses the ES-DE folder name by default. You can pick one of your own folders instead.
 - Finds your ES-DE, RetroArch, PCSX2, ARMSX2 and Dolphin folders and fills them in for you to confirm.
 - A download queue that you can cancel or retry.
+- Download to an SD card or external drive to set up a handheld, without changing your Mac's folders. Each card is remembered with its own name, folders and platform folder names, and **Clean & Eject** removes the hidden files macOS leaves behind (`.DS_Store`, `._` files, `.fseventsd`, …) before ejecting it.
 - Light and dark themes.
 - English and Spanish.
 - **macOS only for now.** Linux and Windows versions are planned.
@@ -77,6 +78,7 @@ To build the app yourself, run `./build.sh`. The app ends up in `dist/BitoRomMES
 - **Download:** click the download button on a game's cover, or **Download Game** in its details. Use **Download All** to get every game you don't have yet.
 - **BIOS:** open **BIOS** at the top, click **Select Missing**, then **Download Selected** to download all missing BIOS. Or select the ones you want to download and click **Download Selected** to download just those.
 - **Downloads:** open **Downloads** at the top to follow progress, cancel, or retry failed downloads.
+- **SD cards and drives:** under **Download To** at the top of the sidebar, choose **Add SD Card or Drive…**, give the card a name and choose its ROMs and BIOS folders. The sidebar always shows where downloads go; switch back to **This Mac** at any time. To change which folder each platform downloads into on the card, choose **Manage SD Cards & Drives…**, then **Platform Folders…** next to the card. When you're done, click **Clean & Eject**.
 - **Restart ES-DE** (or update its game lists) to see the new games.
 - You can change any of this later in **Settings**.
 

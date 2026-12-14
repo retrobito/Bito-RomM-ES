@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QLabel, QTabWidget, QWidget, QScrollArea, QFrame
 )
 
+from config.cards import local_name
 from config.settings import AppSettings
 from app_info import APP_NAME
 from i18n import AUTO, LANGUAGE_NAMES, tr
@@ -124,7 +125,10 @@ class SettingsPage(QWidget):
         tabs.addTab(scroll, tr("Folders"))
 
         # Platform folders
-        self.platform_table = PlatformFoldersTable()
+        self.platform_table = PlatformFoldersTable(note=tr(
+            "These folders are for {local}. Each SD card has its own: choose Manage SD "
+            "Cards & Drives under Download To in the sidebar, then Platform Folders… "
+            "next to the card.", local=local_name()))
         self.paths_form.roms_folder_changed.connect(self.platform_table.set_roms_folder)
         self.platform_table.refresh_requested.connect(self._refresh_platforms)
         tabs.addTab(self.platform_table, tr("Platform Directory Mapping"))

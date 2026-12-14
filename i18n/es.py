@@ -365,12 +365,6 @@ TEXT = {
         "Settings y luego haz clic otra vez en Detectar carpetas.",
 
     # Platform folders
-    "Each RomM platform downloads into a folder inside your ROMs folder. It starts on the "
-    "folder ES-DE expects, and uses it if it's already there. If you use another "
-    "frontend, choose one of your own folders instead.":
-        "Cada plataforma de RomM se descarga en una carpeta dentro de tu carpeta de ROMs. "
-        "De inicio es la carpeta que espera ES-DE, y se usa si ya existe. Si usas otro "
-        "frontend, elige una de tus propias carpetas.",
     "Local Folder": "Carpeta local",
     "Changing a folder doesn't move games you've already downloaded; they stay where "
     "they are.":
@@ -491,4 +485,191 @@ TEXT = {
     "RomM didn't send an id or file name for this BIOS file":
         "RomM no envió un id ni un nombre de archivo para este archivo BIOS",
     "Save upload failed: {error}": "No se pudo subir el save: {error}",
+
+    # SD cards and external drives as download destinations
+    "This Mac": "Esta Mac",
+    "This Computer": "Esta computadora",
+    "Main folders": "Carpetas principales",
+    "DOWNLOAD TO": "DESCARGAR EN",
+    "Download To": "Descargar en",
+    "Choose where games and BIOS files are downloaded to":
+        "Elige dónde se descargan los juegos y archivos BIOS",
+    "Not connected": "No conectada",
+    "{size} free": "{size} libres",
+    "{name} (not connected)": "{name} (no conectada)",
+    "Add SD Card or Drive…": "Agregar tarjeta SD o unidad…",
+    "Manage SD Cards & Drives…": "Administrar tarjetas SD y unidades…",
+    "Clean & Eject": "Limpiar y expulsar",
+    "“{name}” isn't connected.": "“{name}” no está conectada.",
+    "“{name}” isn't connected. Connect it, or choose {local} under Download To in the sidebar.":
+        "“{name}” no está conectada. Conéctala, o elige {local} en Descargar en, "
+        "en la barra lateral.",
+    "No {label} is set for “{name}”. Set one in SD Cards & Drives.":
+        "“{name}” no tiene {label}. Elige una en Tarjetas SD y unidades.",
+    "Couldn't delete: {files}.": "No se pudo borrar: {files}.",
+    "unknown error": "error desconocido",
+    "Download to “{name}” Again": "Volver a descargar en “{name}”",
+    "Downloads to “{name}” haven't finished. Wait for them or cancel them first.":
+        "Las descargas a “{name}” no han terminado. Espera a que terminen o cancélalas primero.",
+    "Eject it from the system tray instead.": "Expúlsala desde la bandeja del sistema.",
+    "No ES-DE media folder is set": "No hay una carpeta de medios de ES-DE",
+    "<b>BIOS folder on “{dest}”:</b> {folder}": "<b>Carpeta de BIOS en “{dest}”:</b> {folder}",
+    "Each file goes in the subfolder its emulator expects. GameCube files also go in "
+    "GC/<region>/IPL.bin for standalone Dolphin. Nothing is saved to {local}.":
+        "Cada archivo va en la subcarpeta que espera su emulador. Los archivos de GameCube "
+        "también van en GC/<region>/IPL.bin para Dolphin. No se guarda nada en {local}.",
+    "<b>Download {n} game from {name} to “{dest}”?</b> {size} ({free} free).":
+        "<b>¿Descargar {n} juego de {name} en “{dest}”?</b> {size} ({free} libres).",
+    "<b>Download {n} games from {name} to “{dest}”?</b> {size} ({free} free).":
+        "<b>¿Descargar {n} juegos de {name} en “{dest}”?</b> {size} ({free} libres).",
+    "Not enough space: this game needs {size}, but only {free} is free on “{dest}”.":
+        "No hay espacio suficiente: este juego necesita {size}, pero solo quedan {free} "
+        "libres en “{dest}”.",
+    "Not enough space: these {n} games need {size}, but only {free} is free on “{dest}”.":
+        "No hay espacio suficiente: estos {n} juegos necesitan {size}, pero solo quedan "
+        "{free} libres en “{dest}”.",
+    "“{dest}” has no ES-DE folders, so no artwork or game details are saved to it. "
+    "Set them in SD Cards & Drives.":
+        "“{dest}” no tiene carpetas de ES-DE, así que no se guardan imágenes ni detalles "
+        "de juegos en ella. Elígelas en Tarjetas SD y unidades.",
+    "Downloads to “{dest}”": "Descarga en “{dest}”",
+    "On “{dest}”": "En “{dest}”",
+    "Not on “{dest}”": "No está en “{dest}”",
+
+    # SD Cards & Drives page
+    "SD Cards & Drives": "Tarjetas SD y unidades",
+    "Done": "Listo",
+    "Download games and BIOS files straight to an SD card or external drive, e.g. to set "
+    "up a handheld. Each card has its own folders and platform folder names; {local}'s "
+    "folders in Settings aren't changed. Choose where downloads go under Download To in "
+    "the sidebar.":
+        "Descarga juegos y archivos BIOS directamente a una tarjeta SD o unidad externa, por "
+        "ejemplo para preparar una consola portátil. Cada tarjeta tiene sus propias carpetas "
+        "y nombres de carpeta por plataforma; las carpetas de {local} en Configuración no "
+        "cambian. Elige dónde se descarga en Descargar en, en la barra lateral.",
+    "Your Cards and Drives": "Tus tarjetas y unidades",
+    "Connected, Not Added Yet": "Conectadas, sin agregar",
+    "ROMs: {roms} · BIOS: {bios}": "ROMs: {roms} · BIOS: {bios}",
+    "with ES-DE artwork and details": "con imágenes y detalles para ES-DE",
+    "Not connected (last seen as “{name}”)": "No conectada (la última vez se llamaba “{name}”)",
+    "Downloading here": "Descargando aquí",
+    "Download Here": "Descargar aquí",
+    "Forget": "Olvidar",
+    "Add…": "Agregar…",
+    "None yet. Insert an SD card or connect a drive, then add it below.":
+        "Todavía ninguna. Inserta una tarjeta SD o conecta una unidad y agrégala abajo.",
+    "Insert an SD card or connect a drive and it shows up here.":
+        "Inserta una tarjeta SD o conecta una unidad y aparecerá aquí.",
+    "Insert an SD card or connect a drive. It shows up here, ready to add.":
+        "Inserta una tarjeta SD o conecta una unidad. Aparecerá aquí, lista para agregar.",
+    "<b>Forget “{name}”?</b> {app} stops listing it and forgets its folders. Nothing on "
+    "the card is deleted, and you can add it again later.":
+        "<b>¿Olvidar “{name}”?</b> {app} deja de mostrarla y olvida sus carpetas. No se borra "
+        "nada de la tarjeta y puedes volver a agregarla después.",
+    "Forgot “{name}”.": "Se olvidó “{name}”.",
+    "Added “{name}”. Downloads now go to it.": "Se agregó “{name}”. Ahora las descargas van ahí.",
+    "Saved “{name}”.": "Se guardó “{name}”.",
+    "Back to Library": "Volver a la biblioteca",
+    "Add “{name}”": "Agregar “{name}”",
+    "Edit “{name}”": "Editar “{name}”",
+    "SD Card or Drive": "Tarjeta SD o unidad",
+    "Name:": "Nombre:",
+    "e.g. Retroid Pocket 5": "p. ej., Retroid Pocket 5",
+    "Drive:": "Unidad:",
+    "Not connected (last seen as “{name}”). Connect it to browse its folders.":
+        "No conectada (la última vez se llamaba “{name}”). Conéctala para elegir sus carpetas.",
+    "Folders on the card. They're created on the first download if they aren't there yet.":
+        "Carpetas en la tarjeta. Si todavía no existen, se crean con la primera descarga.",
+    "Laid out like RetroArch's System folder, with the subfolders emulators need, e.g. dc/ "
+    "for Flycast. GameCube BIOS files also go in GC/<region>/IPL.bin for standalone Dolphin.":
+        "Organizada como la carpeta System de RetroArch, con las subcarpetas que necesitan "
+        "los emuladores, por ejemplo dc/ para Flycast. El BIOS de GameCube también va en "
+        "GC/<region>/IPL.bin para Dolphin.",
+    "Optional. Leave both folders empty to copy only games and BIOS files.":
+        "Opcional. Deja ambas carpetas vacías para copiar solo juegos y archivos BIOS.",
+    "macOS Files": "Archivos de macOS",
+    "Connect to your RomM server in Settings first.":
+        "Primero conéctate a tu servidor RomM en Configuración.",
+    "Choose a folder on the card": "Elige una carpeta en la tarjeta",
+    "That folder isn't on “{name}”. Choose a folder on the card.":
+        "Esa carpeta no está en “{name}”. Elige una carpeta en la tarjeta.",
+    "Choose a folder inside the card, not the card itself.":
+        "Elige una carpeta dentro de la tarjeta, no la tarjeta misma.",
+    "Give the card a name.": "Ponle un nombre a la tarjeta.",
+    "“{folder}” isn't a folder on the card. Use a path such as roms or ES-DE/gamelists.":
+        "“{folder}” no es una carpeta de la tarjeta. Usa una ruta como roms o ES-DE/gamelists.",
+    'Games go in a subfolder per system, named the way ES-DE expects (e.g. roms/gc, roms/ps2). If the handheld uses other names, change them in the Platform Folders tab above.':
+        'Los juegos van en una subcarpeta por sistema, con el nombre que espera ES-DE (por ejemplo, roms/gc, roms/ps2). Si la consola usa otros nombres, cámbialos en la pestaña Carpetas por plataforma, arriba.',
+    'Platform Folders':
+        'Carpetas por plataforma',
+    'Clean & Eject deletes the hidden files macOS leaves on a card (.DS_Store, ._ files, .fseventsd, .Trashes and __MACOSX folders), then ejects it. Games, BIOS files and everything else on the card stay as they are.':
+        'Limpiar y expulsar borra los archivos ocultos que macOS deja en una tarjeta (.DS_Store, archivos ._, carpetas .fseventsd, .Trashes y __MACOSX) y luego la expulsa. Los juegos, los archivos BIOS y todo lo demás de la tarjeta quedan como están.',
+    'Folders…':
+        'Carpetas…',
+    'Platform Folders…':
+        'Carpetas por plataforma…',
+    'Which folder on the card each RomM platform downloads into':
+        'En qué carpeta de la tarjeta se descarga cada plataforma de RomM',
+    "Deletes the hidden files macOS leaves on the card (.DS_Store, ._ files, .fseventsd, .Trashes), then ejects it. Games and BIOS files aren't touched.":
+        'Borra los archivos ocultos que macOS deja en la tarjeta (.DS_Store, archivos ._, .fseventsd, .Trashes) y luego la expulsa. Los juegos y archivos BIOS no se tocan.',
+    'Clean & Eject “{name}”':
+        'Limpiar y expulsar “{name}”',
+    'the {name} platform':
+        'la plataforma {name}',
+    'the “{name}” collection':
+        'la colección “{name}”',
+    'the search results for “{query}”':
+        'los resultados de “{query}”',
+    'Ejecting “{name}”…':
+        'Expulsando “{name}”…',
+    'Cleaning “{name}”: {n} folder checked…':
+        'Limpiando “{name}”: {n} carpeta revisada…',
+    'Cleaning “{name}”: {n} folders checked…':
+        'Limpiando “{name}”: {n} carpetas revisadas…',
+    'Cleaning “{name}”…':
+        'Limpiando “{name}”…',
+    "Don't remove the card yet. This takes a few seconds, or up to a minute for a full card.":
+        'No saques la tarjeta todavía. Tarda unos segundos, o hasta un minuto si está llena.',
+    'Deleted {n} macOS file or folder ({size}).':
+        'Se borró {n} archivo o carpeta de macOS ({size}).',
+    'Deleted {n} macOS files and folders ({size}).':
+        'Se borraron {n} archivos y carpetas de macOS ({size}).',
+    'There were no macOS files to delete.':
+        'No había archivos de macOS que borrar.',
+    '“{name}” is clean and ejected. You can remove it now.':
+        '“{name}” está limpia y expulsada. Ya puedes sacarla.',
+    "“{name}” is clean, but macOS couldn't eject it: {error}":
+        '“{name}” está limpia, pero macOS no pudo expulsarla: {error}',
+    'These folders are for {local}. Each SD card has its own: choose Manage SD Cards & Drives under Download To in the sidebar, then Platform Folders… next to the card.':
+        'Estas carpetas son para {local}. Cada tarjeta SD tiene las suyas: elige Administrar tarjetas SD y unidades en Descargar en, en la barra lateral, y luego Carpetas por plataforma… junto a la tarjeta.',
+    "{command} didn't finish in {n} seconds":
+        '{command} no terminó en {n} segundos',
+    'Delete the hidden files macOS leaves on “{name}”, then eject it':
+        'Borra los archivos ocultos que macOS deja en “{name}” y luego la expulsa',
+    'Still trying to eject “{name}” another way…':
+        'Intentando expulsar “{name}” de otra forma…',
+    'You can also eject it in Finder.':
+        'También puedes expulsarla en el Finder.',
+    'New Folder…':
+        'Nueva carpeta…',
+    'Folder name, then Return':
+        'Nombre de la carpeta y luego Retorno',
+    "“{name}” can't be a folder name. Use letters and numbers, without / or : and not starting with a dot.":
+        '“{name}” no puede ser un nombre de carpeta. Usa letras y números, sin / ni : y sin empezar con un punto.',
+    'Found this folder in your ROMs folder, so games go in it.':
+        'Se encontró esta carpeta en tu carpeta de ROMs, así que los juegos van ahí.',
+    "Each RomM platform downloads into a folder inside your ROMs folder. It starts on the folder ES-DE expects, and uses it if it's already there. If you use another frontend, choose one of your own folders instead, or New Folder… to type a name.":
+        'Cada plataforma de RomM se descarga en una carpeta dentro de tu carpeta de ROMs. De inicio es la carpeta que espera ES-DE, y se usa si ya existe. Si usas otro frontend, elige una de tus propias carpetas, o Nueva carpeta… para escribir un nombre.',
+    "macOS doesn't know this disk":
+        'macOS no reconoce este disco',
+    "macOS didn't answer in {n} seconds":
+        'macOS no respondió en {n} segundos',
+    'an app still has a file open on it':
+        'una app todavía tiene un archivo abierto en ella',
+    "macOS didn't allow it":
+        'macOS no lo permitió',
+    'macOS error {code}':
+        'error de macOS {code}',
+    "{app} deletes the ._ files macOS makes for everything it writes to the card, and turns Spotlight off for it. When you're done, use Clean & Eject to delete the rest (.DS_Store, .fseventsd, …) and eject the card. Only .Spotlight-V100 stays, because macOS doesn't let apps delete it; like every name starting with a dot, it's hidden on Linux and Android. macOS makes .fseventsd again each time the card is plugged into a Mac.":
+        '{app} borra los archivos ._ que macOS crea para todo lo que escribe en la tarjeta, y desactiva Spotlight en ella. Cuando termines, usa Limpiar y expulsar para borrar el resto (.DS_Store, .fseventsd, …) y expulsar la tarjeta. Solo queda .Spotlight-V100, porque macOS no deja que las apps lo borren; como todo nombre que empieza con un punto, está oculto en Linux y Android. macOS vuelve a crear .fseventsd cada vez que la tarjeta se conecta a una Mac.',
 }

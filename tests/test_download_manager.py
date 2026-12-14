@@ -135,6 +135,38 @@ class DownloadManagerTests(unittest.TestCase):
                          [(2, "running"), (3, QUEUED)])
         run_until_idle(m)
 
+    def test_jobs_keep_their_destination(self):
+        mac, card = FakeDownloader(), FakeDownloader()
+        card.target_id, card.target_name = "card-1", "Handheld"
+        m = DownloadManager(mac)
+        m.enqueue_roms([rom(1), rom(2)])
+        m.set_downloader(card)  # the user switches to the SD card
+        # The same game can go to both places
+        self.assertEqual(m.enqueue_roms([rom(1)]), 1)
+        self.assertEqual(m.active_rom_ids(), {1})
+        self.assertTrue(m.has_active_for("local") and m.has_active_for("card-1"))
+        downloaded = []
+        m.rom_downloaded.connect(downloaded.append)
+        run_until_idle(m)
+        self.assertEqual(mac.calls, [("rom", 1), ("extras", 1), ("rom", 2), ("extras", 2)])
+        self.assertEqual(card.calls, [("rom", 1), ("extras", 1)])
+        self.assertEqual([j.target_name for j in m.jobs], ["", "", "Handheld"])
+        self.assertEqual(downloaded, [1])  # only the card's counts as downloaded here
+        self.assertEqual(m.last_job_for_rom(2), None)
+
+    def test_retry_uses_the_jobs_destination(self):
+        mac, card = FakeDownloader(), FakeDownloader(fail={1})
+        card.target_id = "card-1"
+        m = DownloadManager(card)
+        m.enqueue_roms([rom(1)])
+        run_until_idle(m)
+        m.set_downloader(mac)
+        card.fail.clear()
+        self.assertEqual(m.retry_failed(), 1)
+        run_until_idle(m)
+        self.assertEqual(card.calls[-2:], [("rom", 1), ("extras", 1)])
+        self.assertEqual(mac.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

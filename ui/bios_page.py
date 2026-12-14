@@ -7,6 +7,7 @@ Shown inside the main window (no popups). Select files the usual way
 its files.
 """
 
+import html
 from typing import Dict, List, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
@@ -18,7 +19,8 @@ from PyQt6.QtWidgets import (
 from api.romm_client import RomMClient, RomMError
 from config.settings import AppSettings
 from i18n import N_, ntr, tr
-from utils.downloader import Downloader, FolderUnavailable, require_folder
+from config.cards import local_name
+from utils.downloader import Downloader
 from ui import threads
 from ui.theme import theme
 from ui.download_manager import BIOS, FAILED, DownloadManager, Job
@@ -61,7 +63,6 @@ class BiosPage(QWidget):
         self.client = client
         self.settings = settings
         self.manager = manager
-        self.downloader = Downloader(client, settings)
         self._platforms: Dict[int, dict] = {}
         self._file_items: Dict[int, QTreeWidgetItem] = {}  # firmware id -> item
         self._loaded = False
@@ -123,11 +124,21 @@ class BiosPage(QWidget):
 
     # Loading
 
+    @property
+    def downloader(self) -> Downloader:
+        """Downloads to the current destination (this computer or an SD card)"""
+        return self.manager.downloader
+
     def set_client(self, client: RomMClient):
         """Use a new RomM connection (after Settings); reloads next time it's shown"""
         self.client = client
-        self.downloader = Downloader(client, self.settings)
         self._loaded = False
+
+    def on_destination_changed(self):
+        """Show what's installed where downloads go now"""
+        self._update_info()
+        if self._loaded:
+            self._refresh_statuses()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -158,20 +169,29 @@ class BiosPage(QWidget):
                                 "error", actions=[(tr("Try Again"), self.reload)])
 
     def _update_info(self):
-        folder = self.settings.bios_folder
-        self.info.setText(
-            tr("<b>BIOS folder:</b> {folder}", folder=folder or tr("not set")) + "<br>" +
-            tr("Each file goes in the subfolder its emulator expects. PS2 files are also "
-               "copied to PCSX2's and ARMSX2's BIOS folders, and GameCube files to Dolphin, "
-               "when those folders are set in Settings."))
-        try:
-            require_folder(folder, tr("BIOS folder"))
-            if self._folder_warning:
-                self._folder_warning = False
-                self.notice.hide()
-        except FolderUnavailable as e:
+        d = self.downloader
+        if d.is_card:
+            folder = d.settings.bios_folder or d.settings.card.get("bios_folder") or ""
+            self.info.setText(
+                tr("<b>BIOS folder on “{dest}”:</b> {folder}", dest=html.escape(d.target_name),
+                   folder=html.escape(folder) or tr("not set")) + "<br>" +
+                html.escape(tr("Each file goes in the subfolder its emulator expects. GameCube "
+                               "files also go in GC/<region>/IPL.bin for standalone Dolphin. "
+                               "Nothing is saved to {local}.", local=local_name())))
+        else:
+            folder = self.settings.bios_folder
+            self.info.setText(
+                tr("<b>BIOS folder:</b> {folder}", folder=folder or tr("not set")) + "<br>" +
+                tr("Each file goes in the subfolder its emulator expects. PS2 files are also "
+                   "copied to PCSX2's and ARMSX2's BIOS folders, and GameCube files to Dolphin, "
+                   "when those folders are set in Settings."))
+        problem = d.folder_problem("bios")
+        if problem:
             self._folder_warning = True
-            self.notice.show_notice(str(e), "warning", dismiss=None)
+            self.notice.show_notice(problem, "warning", dismiss=None)
+        elif self._folder_warning:
+            self._folder_warning = False
+            self.notice.hide()
 
     @staticmethod
     def _platform_name(platform: dict) -> str:
@@ -221,10 +241,11 @@ class BiosPage(QWidget):
             installed += status == "installed"
 
             plan = self.downloader.bios_plan(firmware, slug)
-            warnings = plan.warnings + [
+            # On a card, every copy is inside the BIOS folder, created on the first download
+            warnings = plan.warnings + ([] if self.downloader.is_card else [
                 tr("{name}: its folder ({folder}) isn't available, so it won't be copied there.",
                    name=d.label, folder=d.root)
-                for d in plan.destinations if not d.root.is_dir()]
+                for d in plan.destinations if not d.root.is_dir()])
             item.setText(COL_DEST, ", ".join(d.label for d in plan.destinations) or "—")
             set_item_icon(item, COL_DEST, "warning" if warnings else None, "accent")
             item.setToolTip(COL_DEST, "\n".join([str(d.path) for d in plan.destinations] +
@@ -263,8 +284,10 @@ class BiosPage(QWidget):
         self._update_buttons()
 
     def _job_for(self, firmware: dict) -> Optional[Job]:
+        """The latest job for this file and the current destination"""
         for job in reversed(self.manager.jobs):
-            if job.kind == BIOS and job.item.get("id") == firmware.get("id"):
+            if (job.kind == BIOS and job.item.get("id") == firmware.get("id")
+                    and self.manager.is_current(job)):
                 return job
         return None
 
@@ -274,7 +297,7 @@ class BiosPage(QWidget):
         set_text_color(item, COL_STATUS, ACTIVE_COLOR)
 
     def _on_job_changed(self, job: Job):
-        if job.kind != BIOS:
+        if job.kind != BIOS or not self.manager.is_current(job):
             return
         item = self._file_items.get(job.item.get("id"))
         if item is not None and not job.finished:
@@ -309,11 +332,10 @@ class BiosPage(QWidget):
         self.select_none_btn.setEnabled(bool(self.tree.selectedItems()))
 
     def _download_selected(self):
-        try:
-            require_folder(self.settings.bios_folder, tr("BIOS folder"))
-        except FolderUnavailable as e:
+        problem = self.downloader.folder_problem("bios")
+        if problem:
             self._folder_warning = False
-            self.notice.show_notice(str(e), "error")
+            self.notice.show_notice(problem, "error")
             return
         items = []
         for firmware in self._selected_files():
