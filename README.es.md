@@ -27,6 +27,7 @@ Pasar esos juegos a cada computadora era muy latoso. O los descargaba de RomM a 
 - Cada plataforma de RomM usa por defecto el nombre de carpeta de ES-DE. Si prefieres, puedes elegir una de tus propias carpetas.
 - Encuentra tus carpetas de ES-DE, RetroArch, PCSX2, ARMSX2 y Dolphin y las llena para que las confirmes.
 - Una lista de descargas que puedes cancelar o reintentar.
+- Descarga a una tarjeta SD o unidad externa para preparar una consola portátil, sin cambiar las carpetas de tu Mac. Cada tarjeta se recuerda con su propio nombre, carpetas y nombres de carpeta por plataforma, y **Limpiar y expulsar** borra los archivos ocultos que deja macOS (`.DS_Store`, archivos `._`, `.fseventsd`, …) antes de expulsarla.
 - Temas claro y oscuro.
 - En español y en inglés.
 - **Por ahora solo para macOS.** Hay planes de versiones para Linux y Windows.
@@ -73,6 +74,7 @@ Para compilar la app tú mismo, ejecuta `./build.sh`. La app queda en `dist/Bito
 - **Descarga:** haz clic en el botón de descarga en la portada de un juego, o en **Descargar juego** en sus detalles. Usa **Descargar todo** para bajar todos los juegos que todavía no tienes.
 - **BIOS:** abre **BIOS** arriba, haz clic en **Seleccionar faltantes** y luego en **Descargar seleccionados**, o selecciona solo los que quieres descargar.
 - **Descargas:** abre **Descargas** arriba para ver el progreso, cancelar o reintentar las descargas fallidas.
+- **Tarjetas SD y unidades:** en **Descargar en**, arriba en la barra lateral, elige **Agregar tarjeta SD o unidad…**, ponle un nombre a la tarjeta y elige sus carpetas de ROMs y de BIOS. La barra lateral siempre muestra adónde van las descargas; puedes volver a **Esta Mac** cuando quieras. Para cambiar en qué carpeta de la tarjeta se descarga cada plataforma, elige **Administrar tarjetas SD y unidades…** y luego **Carpetas por plataforma…** junto a la tarjeta. Al terminar, haz clic en **Limpiar y expulsar**.
 - **Reinicia ES-DE** (o actualiza sus listas de juegos) para ver los juegos nuevos.
 - Puedes cambiar todo esto después en **Configuración**.
 

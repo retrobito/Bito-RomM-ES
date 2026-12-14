@@ -1,6 +1,7 @@
 """
-Main application window: sidebar (platforms and collections), top bar
-(BIOS, Sync Saves, Downloads, search), and the page being shown.
+Main application window: sidebar (download destination, platforms and
+collections), top bar (BIOS, Sync Saves, Downloads, search), and the page
+being shown.
 """
 
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QLabel, QPushButton, QToolButton,
-    QLineEdit, QStackedWidget, QFrame, QButtonGroup, QSizePolicy,
+    QLineEdit, QStackedWidget, QFrame, QButtonGroup, QSizePolicy, QProgressBar,
 )
 from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal, QEvent, QRectF
 from PyQt6.QtGui import QAction, QImage, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
@@ -25,9 +26,12 @@ from ui.game_browser import GameBrowser
 from ui.sync_page import SyncPage
 from ui.setup_view import SetupView
 from ui.bios_page import BiosPage
+from ui.cards_page import CardsPage
+from ui.destinations import CleanEjectThread, DestinationPicker, Destinations
+from config.settings import LOCAL
 from ui.widgets import NoticeBar
 from ui.download_manager import DownloadManager, QUEUED, RUNNING
-from ui.downloads_panel import DownloadsPage
+from ui.downloads_panel import DownloadsPage, format_size
 from ui.theme import theme, divider
 from ui import macos
 from utils.downloader import Downloader
@@ -261,7 +265,9 @@ class MainWindow(QMainWindow):
     def _build_app(self):
         """The library: sidebar, pages, top bar and downloads"""
         self.client = RomMClient(self.settings.server_url, self.settings.api_key)
-        self.downloads = DownloadManager(Downloader(self.client, self.settings))
+        self.destinations = Destinations(self.settings, self)
+        self._ejecting = None  # id of the card being cleaned and ejected
+        self.downloads = DownloadManager(Downloader(self.client, self.destinations.current()))
         self._setup_ui()
         self._setup_downloads()
         self._setup_app_menus()
@@ -346,6 +352,20 @@ class MainWindow(QMainWindow):
         inner = QVBoxLayout()
         inner.setContentsMargins(16, 0, 16, 0)
         inner.setSpacing(4)
+
+        # Where downloads go: this computer or an SD card
+        caption = QLabel(tr("DOWNLOAD TO"))
+        caption.setProperty("role", "caption")
+        caption.setContentsMargins(4, 0, 0, 4)
+        inner.addWidget(caption)
+        self.destination_picker = DestinationPicker(self.destinations)
+        self.destination_picker.chosen.connect(self.destinations.set_current)
+        self.destination_picker.add_requested.connect(self._add_card)
+        self.destination_picker.manage_requested.connect(self._show_cards_page)
+        self.destination_picker.clean_eject_requested.connect(self._clean_eject)
+        inner.addWidget(self.destination_picker)
+        inner.addSpacing(14)
+
         inner.addWidget(divider())
         inner.addSpacing(12)
 
@@ -435,6 +455,16 @@ class MainWindow(QMainWindow):
         notice_row.setContentsMargins(24, 12, 24, 0)
         notice_row.addWidget(self.notice)
         column.addLayout(notice_row)
+        # Shown while an SD card is cleaned and ejected
+        self.eject_progress = QProgressBar()
+        self.eject_progress.setRange(0, 0)  # busy: how long it takes isn't known
+        self.eject_progress.setTextVisible(False)
+        self.eject_progress.setFixedHeight(6)
+        self.eject_progress.hide()
+        progress_row = QHBoxLayout()
+        progress_row.setContentsMargins(24, 6, 24, 0)
+        progress_row.addWidget(self.eject_progress)
+        column.addLayout(progress_row)
 
         # The page being shown
         self.pages = QStackedWidget()
@@ -450,8 +480,16 @@ class MainWindow(QMainWindow):
         self.settings_page.saved.connect(self._on_settings_saved)
         self.settings_page.closed.connect(self._close_settings)
         self.pages.addWidget(self.settings_page)
+        self.cards_page = CardsPage(self.destinations, self.downloads)
+        self.cards_page.closed.connect(lambda: self._return_to(self._page_before_cards))
+        self.cards_page.clean_eject_requested.connect(self._clean_eject)
+        self.game_browser.clean_eject_requested.connect(self._clean_eject)
+        self.cards_page.show_downloads.connect(self._show_downloads_page)
+        self.pages.addWidget(self.cards_page)
         self._page_before_settings = self.game_browser
         self._page_before_downloads = self.game_browser
+        self._page_before_cards = self.game_browser
+        self.destinations.changed.connect(self._on_destination_changed)
         self.pages.currentChanged.connect(lambda _i: self._update_nav())
 
         column.addWidget(self.pages, 1)
@@ -594,7 +632,7 @@ class MainWindow(QMainWindow):
     def _on_settings_saved(self):
         self.client = RomMClient(self.settings.server_url, self.settings.api_key)
         self.game_browser.set_client(self.client)
-        self.downloads.set_downloader(Downloader(self.client, self.settings))
+        self.downloads.set_downloader(Downloader(self.client, self.destinations.current()))
         self.bios_page.set_client(self.client)
         self.sync_page.set_client(self.client)
         self._close_settings()
@@ -612,6 +650,97 @@ class MainWindow(QMainWindow):
     def _show_page(self, page):
         self.pages.setCurrentWidget(page)
         self._update_nav()
+
+    # Download destination: this computer or an SD card
+
+    def _on_destination_changed(self):
+        """Downloads go somewhere else now: every page shows what's there"""
+        self.downloads.set_downloader(Downloader(self.client, self.destinations.current()))
+        self.game_browser.on_destination_changed()
+        self.bios_page.on_destination_changed()
+
+    def _show_cards_page(self):
+        if self.pages.currentWidget() is not self.cards_page:
+            self._page_before_cards = self.pages.currentWidget()
+            self.cards_page.set_platforms(self.platforms)
+            self.cards_page.show_list()
+        elif self.cards_page.editing():
+            self.cards_page.show_list()
+        self._show_page(self.cards_page)
+
+    def _add_card(self):
+        self._show_cards_page()
+        self.cards_page.add()
+
+    def _clean_eject(self, card_id: str):
+        """Delete macOS's hidden files from a card and eject it, showing each step"""
+        target = self.destinations.target(card_id)
+        if not target.is_card or self._ejecting:
+            return
+        name = target.target_name
+        if not target.connected:
+            self.notice.show_notice(tr("“{name}” isn't connected.", name=name), "info")
+            return
+        if self.downloads.has_active_for(card_id):
+            self.notice.show_notice(
+                tr("Downloads to “{name}” haven't finished. Wait for them or cancel them "
+                   "first.", name=name), "warning",
+                actions=[(tr("Show Downloads"), self._show_downloads_page)])
+            return
+        self._ejecting = card_id
+        was_current = self.destinations.current_id() == card_id
+        if was_current:
+            # Nothing new may be written to the card while it's ejected
+            self.destinations.set_current(LOCAL)
+        self._show_eject_step(name, "cleaning", 0)
+        self.eject_progress.show()
+        thread = CleanEjectThread(target.mount)
+        thread.step.connect(lambda step, folders: self._show_eject_step(name, step, folders))
+        thread.result.connect(lambda cleaned, ejected, message: self._on_clean_ejected(
+            card_id, name, was_current, cleaned, ejected, message))
+        threads.start(thread)
+
+    def _show_eject_step(self, name: str, step: str, folders: int):
+        if step == "unmounting":
+            text = tr("Still trying to eject “{name}” another way…", name=name)
+        elif step == "ejecting":
+            text = tr("Ejecting “{name}”…", name=name)
+        elif folders:
+            text = ntr("Cleaning “{name}”: {n} folder checked…",
+                       "Cleaning “{name}”: {n} folders checked…", folders, name=name)
+        else:
+            text = tr("Cleaning “{name}”…", name=name)
+        text += " " + tr("Don't remove the card yet. This takes a few seconds, "
+                         "or up to a minute for a full card.")
+        self.notice.show_notice(text, "info", dismiss=None)
+
+    def _on_clean_ejected(self, card_id: str, name: str, was_current: bool, cleaned,
+                          ejected: bool, message: str):
+        self._ejecting = None
+        self.eject_progress.hide()
+        self.destinations.refresh()
+        if cleaned.removed:
+            done = ntr("Deleted {n} macOS file or folder ({size}).",
+                       "Deleted {n} macOS files and folders ({size}).",
+                       cleaned.removed, size=format_size(cleaned.freed))
+        else:
+            done = tr("There were no macOS files to delete.")
+        if cleaned.failed:
+            done += " " + tr("Couldn't delete: {files}.", files="; ".join(cleaned.failed[:3]))
+        if ejected:
+            self.notice.show_notice(
+                tr("“{name}” is clean and ejected. You can remove it now.", name=name) +
+                " " + done, "success")
+            return
+        actions = [(tr("Try Again"), lambda: self._clean_eject(card_id))]
+        if was_current:
+            actions.append((tr("Download to “{name}” Again", name=name),
+                            lambda: self.destinations.set_current(card_id)))
+        self.notice.show_notice(
+            tr("“{name}” is clean, but macOS couldn't eject it: {error}",
+               name=name, error=message or tr("unknown error")) + " "
+            + tr("You can also eject it in Finder.") + " " + done,
+            "warning", actions=actions)
 
     def _show_bios_page(self):
         self._show_page(self.bios_page)

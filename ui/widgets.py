@@ -18,6 +18,11 @@ from ui.theme import RED, divider, repolish, theme
 from i18n import tr
 
 
+def button_text(text: str) -> str:
+    """text for a button or menu, where "&" would otherwise mark a keyboard shortcut"""
+    return text.replace("&", "&&")
+
+
 def set_text_color(item, column: Optional[int], color: Optional[str]) -> None:
     """
     Set an item's text colour, or go back to the normal text colour when
@@ -152,7 +157,7 @@ class NoticeBar(QFrame):
             if widget is not None:
                 widget.deleteLater()
         for i, (label, callback) in enumerate(actions or []):
-            button = QPushButton(label)
+            button = QPushButton(button_text(label))
             button.setProperty("accent", i == 0)
             button.setAutoDefault(False)
             button.clicked.connect(lambda _=False, cb=callback: (self.hide(), cb()))

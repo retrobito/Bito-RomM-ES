@@ -5,6 +5,11 @@ Jobs run one at a time in a background thread, so a big "download all"
 doesn't overload the server or a slow external drive. Every part of the UI
 (detail panel, downloads panel, game grid, BIOS screen) watches the same
 manager, so they all agree on what's queued and what's running.
+
+Each job keeps the destination it was queued for (this computer, or an SD
+card): switching destination doesn't move jobs already in the queue. The
+lookups the UI uses (active_rom_ids, active_job_for_rom, ...) are about the
+current destination, the manager's downloader.
 """
 
 import itertools
@@ -34,8 +39,11 @@ class Job:
     """One thing to download. Only the manager changes it."""
 
     def __init__(self, kind: str, item: dict, title: str, platform: str,
-                 platform_slug: str = ""):
+                 platform_slug: str = "", downloader: Optional[Downloader] = None):
         self.id = next(_ids)
+        self.downloader = downloader  # where it goes, and the RomM connection
+        self.target_id = getattr(downloader, "target_id", "local")
+        self.target_name = getattr(downloader, "target_name", "")
         self.kind = kind
         self.item = item              # RomM ROM or firmware dict
         self.title = title
@@ -68,9 +76,9 @@ class JobThread(QThread):
     stage = pyqtSignal(str)
     result = pyqtSignal(str, str, str)  # status, message, warning
 
-    def __init__(self, downloader: Downloader, job: Job):
+    def __init__(self, job: Job):
         super().__init__()
-        self.downloader = downloader
+        self.downloader = job.downloader
         self.job = job
 
     def run(self):
@@ -105,6 +113,8 @@ class JobThread(QThread):
             if not r.success:
                 return FAILED, r.error or tr("Download failed"), ""
             entry = r.path
+            if not getattr(d, "saves_extras", True):
+                return DONE, tr("Downloaded"), ""
 
         extras = d.download_extras(job.item, entry, cancel, self.stage.emit)
         if extras.cancelled:
@@ -129,7 +139,7 @@ class DownloadManager(QObject):
     jobs_added = pyqtSignal(list)       # [Job], one signal per batch
     job_changed = pyqtSignal(object)    # Job (status, stage, or progress)
     jobs_removed = pyqtSignal(list)     # [job id]
-    rom_downloaded = pyqtSignal(int)    # rom id
+    rom_downloaded = pyqtSignal(int)    # rom id, downloaded to the current destination
     bios_finished = pyqtSignal()
     queue_finished = pyqtSignal()       # nothing left to run
 
@@ -141,14 +151,38 @@ class DownloadManager(QObject):
         self._last_progress = 0.0
 
     def set_downloader(self, downloader: Downloader):
-        """Use a new connection for jobs that haven't started (after Settings)"""
+        """
+        Download to another destination, or use a new RomM connection (after
+        Settings). Jobs already queued keep their destination, with the new connection.
+        """
         self.downloader = downloader
+        client = getattr(downloader, "client", None)
+        for job in self.jobs:
+            if job.status != QUEUED or job.downloader is None:
+                continue
+            if job.target_id == self.target_id:
+                job.downloader = downloader
+            elif client is not None and hasattr(job.downloader, "with_client"):
+                job.downloader = job.downloader.with_client(client)
+
+    @property
+    def target_id(self) -> str:
+        """The current destination: where new downloads go"""
+        return getattr(self.downloader, "target_id", "local")
+
+    def is_current(self, job: Job) -> bool:
+        """The job is for the current destination"""
+        return job.target_id == self.target_id
+
+    def has_active_for(self, target_id: str) -> bool:
+        """Jobs for a destination are queued or running"""
+        return any(not j.finished and j.target_id == target_id for j in self.jobs)
 
     # Adding
 
     def _active_for(self, kind_group: str, key) -> Optional[Job]:
         for job in self.jobs:
-            if job.finished:
+            if job.finished or not self.is_current(job):
                 continue
             if kind_group == "rom" and job.rom_id == key:
                 return job
@@ -156,9 +190,16 @@ class DownloadManager(QObject):
                 return job
         return None
 
-    def enqueue_roms(self, roms: Iterable[dict], artwork_only: bool = False) -> int:
-        """Queue games (or artwork/details updates). Returns how many were added."""
-        active = {j.rom_id for j in self.jobs if not j.finished and j.rom_id is not None}
+    def enqueue_roms(self, roms: Iterable[dict], artwork_only: bool = False,
+                     downloader: Optional[Downloader] = None) -> int:
+        """
+        Queue games (or artwork/details updates) for the current destination,
+        or downloader's. Returns how many were added.
+        """
+        d = downloader or self.downloader
+        target = getattr(d, "target_id", "local")
+        active = {j.rom_id for j in self.jobs
+                  if not j.finished and j.rom_id is not None and j.target_id == target}
         added = []
         for rom in roms:
             if rom.get("id") in active:
@@ -166,19 +207,23 @@ class DownloadManager(QObject):
             active.add(rom.get("id"))
             added.append(Job(EXTRAS if artwork_only else ROM, rom,
                              rom.get("name") or rom.get("fs_name") or tr("Unknown"),
-                             rom.get("platform_display_name") or rom.get("platform_slug") or ""))
+                             rom.get("platform_display_name") or rom.get("platform_slug") or "",
+                             downloader=d))
         return self._add(added)
 
-    def enqueue_bios(self, items: Iterable[tuple]) -> int:
+    def enqueue_bios(self, items: Iterable[tuple], downloader: Optional[Downloader] = None) -> int:
         """Queue BIOS files: (firmware, platform slug, platform name) tuples"""
-        active = {j.item.get("id") for j in self.jobs if not j.finished and j.kind == BIOS}
+        d = downloader or self.downloader
+        target = getattr(d, "target_id", "local")
+        active = {j.item.get("id") for j in self.jobs
+                  if not j.finished and j.kind == BIOS and j.target_id == target}
         added = []
         for firmware, slug, platform_name in items:
             if firmware.get("id") in active:
                 continue
             active.add(firmware.get("id"))
             added.append(Job(BIOS, firmware, firmware.get("file_name") or "BIOS",
-                             platform_name, platform_slug=slug))
+                             platform_name, platform_slug=slug, downloader=d))
         return self._add(added)
 
     def _add(self, jobs: List[Job]) -> int:
@@ -203,13 +248,23 @@ class DownloadManager(QObject):
             self.cancel(job)
 
     def retry_failed(self) -> int:
+        """Queue failed and cancelled jobs again, each for the destination it had"""
         failed = [j for j in self.jobs if j.status in (FAILED, CANCELLED)]
         self.remove([j.id for j in failed])
-        roms = [j.item for j in failed if j.kind == ROM]
-        updates = [j.item for j in failed if j.kind == EXTRAS]
-        bios = [(j.item, j.platform_slug, j.platform) for j in failed if j.kind == BIOS]
-        return (self.enqueue_roms(roms) + self.enqueue_roms(updates, artwork_only=True) +
-                self.enqueue_bios(bios))
+        added = 0
+        for target in dict.fromkeys(j.target_id for j in failed):
+            jobs = [j for j in failed if j.target_id == target]
+            d = jobs[0].downloader
+            client = getattr(self.downloader, "client", None)
+            if d is not None and client is not None and hasattr(d, "with_client"):
+                d = d.with_client(client)
+            roms = [j.item for j in jobs if j.kind == ROM]
+            updates = [j.item for j in jobs if j.kind == EXTRAS]
+            bios = [(j.item, j.platform_slug, j.platform) for j in jobs if j.kind == BIOS]
+            added += (self.enqueue_roms(roms, downloader=d) +
+                      self.enqueue_roms(updates, artwork_only=True, downloader=d) +
+                      self.enqueue_bios(bios, downloader=d))
+        return added
 
     def clear_finished(self):
         self.remove([j.id for j in self.jobs if j.finished])
@@ -223,15 +278,17 @@ class DownloadManager(QObject):
     # Looking up
 
     def active_rom_ids(self) -> set:
-        """ROM ids with a job that's queued or running"""
-        return {j.rom_id for j in self.jobs if not j.finished and j.rom_id is not None}
+        """ROM ids with a job for the current destination that's queued or running"""
+        return {j.rom_id for j in self.jobs
+                if not j.finished and j.rom_id is not None and self.is_current(j)}
 
     def active_job_for_rom(self, rom_id) -> Optional[Job]:
         return self._active_for("rom", rom_id)
 
     def last_job_for_rom(self, rom_id) -> Optional[Job]:
+        """The latest job for this game and the current destination"""
         for job in reversed(self.jobs):
-            if job.rom_id == rom_id:
+            if job.rom_id == rom_id and self.is_current(job):
                 return job
         return None
 
@@ -263,7 +320,9 @@ class DownloadManager(QObject):
         job.stage = "Starting"
         self.job_changed.emit(job)
 
-        thread = JobThread(self.downloader, job)
+        if job.downloader is None:
+            job.downloader = self.downloader
+        thread = JobThread(job)
         thread.progress.connect(lambda a, b, job=job: self._on_progress(job, a, b))
         thread.stage.connect(lambda s, job=job: self._on_stage(job, s))
         thread.result.connect(lambda st, msg, warn, job=job: self._on_result(job, st, msg, warn))
@@ -292,7 +351,7 @@ class DownloadManager(QObject):
         job.status, job.message, job.warning = status, message, warning
         job.stage = ""
         self.job_changed.emit(job)
-        if status == DONE and job.kind == ROM:
+        if status == DONE and job.kind == ROM and self.is_current(job):
             self.rom_downloaded.emit(job.rom_id)
         if job.kind == BIOS:
             self.bios_finished.emit()

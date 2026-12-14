@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import TYPE_CHECKING, Callable, List, Optional, Union
 
 from api.romm_client import DownloadCancelled, RomMClient, RomMError, is_multi_file
 from i18n import lower_first, tr
@@ -17,18 +17,18 @@ from config.settings import AppSettings
 from platforms.bios import BiosPlan, plan_bios
 from platforms.profiles import system_extensions
 from utils.download_index import DownloadIndex
+from utils.volumes import remove_appledouble
+
+if TYPE_CHECKING:
+    from config.cards import CardTarget
 from utils.esde import (
     IMAGE_EXTENSIONS, MEDIA_TYPES, esde_is_running, game_details, media_sources,
     update_gamelist,
 )
-from utils.files import (
-    arrange_game_folder, extract_zip, flatten_single_folder, image_for_esde,
-    media_stem, safe_name,
+from utils.files import (  # noqa: F401 (FolderUnavailable is imported from here)
+    FolderUnavailable, arrange_game_folder, extract_zip, flatten_single_folder,
+    image_for_esde, media_stem, safe_name,
 )
-
-
-class FolderUnavailable(Exception):
-    """A folder the user chose isn't set, or isn't there (e.g. drive unplugged)"""
 
 
 @dataclass
@@ -84,12 +84,90 @@ def ensure_folder(path: str, label: str) -> Path:
 
 
 class Downloader:
-    """Handles downloading of ROMs, BIOS, and cover art"""
+    """
+    Handles downloading of ROMs, BIOS, and cover art.
 
-    def __init__(self, client: RomMClient, settings: AppSettings):
+    settings is where things go: the AppSettings (the computer's own
+    folders) or a config.cards.CardTarget (an SD card or drive), which
+    have the same folder properties.
+    """
+
+    def __init__(self, client: RomMClient, settings: Union[AppSettings, "CardTarget"]):
         self.client = client
         self.settings = settings
+        self.is_card = getattr(settings, "is_card", False)
         self.index = DownloadIndex.at(settings.data_dir)
+
+    @property
+    def target_id(self) -> str:
+        """Which destination this downloads to ("local" or a card's id)"""
+        return self.settings.target_id
+
+    @property
+    def target_name(self) -> str:
+        return self.settings.target_name
+
+    def with_client(self, client: RomMClient) -> "Downloader":
+        """The same destination with another RomM connection"""
+        return self if client is self.client else Downloader(client, self.settings)
+
+    # Folders
+
+    def roms_root(self) -> Path:
+        """The ROMs folder, ready to write to, or FolderUnavailable"""
+        if self.is_card:
+            return self.settings.folder("roms_folder", tr("ROMs folder"))
+        return require_folder(self.settings.roms_folder, tr("ROMs folder"))
+
+    def bios_root(self) -> Path:
+        """The BIOS folder, ready to write to, or FolderUnavailable"""
+        if self.is_card:
+            return self.settings.folder("bios_folder", tr("BIOS folder"))
+        return require_folder(self.settings.bios_folder, tr("BIOS folder"))
+
+    def folder_problem(self, kind: str) -> Optional[str]:
+        """
+        Why downloads of kind ("roms" or "bios") can't start, or None if they
+        can. Only looks: nothing is created.
+        """
+        label = tr("ROMs folder") if kind == "roms" else tr("BIOS folder")
+        if self.is_card:
+            return self.settings.problem(f"{kind}_folder", label)
+        try:
+            require_folder(self.settings.roms_folder if kind == "roms"
+                           else self.settings.bios_folder, label)
+        except FolderUnavailable as e:
+            return str(e)
+        return None
+
+    def _media_root(self) -> Optional[Path]:
+        """ES-DE's media folder; None if a card has none (artwork isn't wanted there)"""
+        if self.is_card:
+            if not self.settings.has_folder("media_folder"):
+                return None
+            return self.settings.folder("media_folder", tr("ES-DE media folder"))
+        return ensure_folder(self.settings.esde_media_path, tr("ES-DE media folder"))
+
+    def _gamelists_root(self) -> Optional[Path]:
+        """ES-DE's gamelists folder; None if a card has none"""
+        if self.is_card:
+            if not self.settings.has_folder("gamelists_folder"):
+                return None
+            return self.settings.folder("gamelists_folder", tr("ES-DE gamelists folder"))
+        return ensure_folder(self.settings.esde_gamelists_path, tr("ES-DE gamelists folder"))
+
+    @property
+    def saves_extras(self) -> bool:
+        """Whether artwork and game details are saved (a card may have no ES-DE folders)"""
+        if not self.is_card:
+            return True
+        return (self.settings.has_folder("media_folder") or
+                self.settings.has_folder("gamelists_folder"))
+
+    def _tidy(self, paths) -> None:
+        """On a card, delete the ._ files macOS made for what was just written"""
+        if self.is_card:
+            self.settings.tidy(paths)
 
     # ROMs
 
@@ -106,7 +184,7 @@ class Downloader:
         """
         stage = stage_callback or (lambda name: None)
         try:
-            roms_root = require_folder(self.settings.roms_folder, tr("ROMs folder"))
+            roms_root = self.roms_root()
             if self._platform_of(rom)[0] == "unknown":
                 raise ValueError(tr("RomM didn't say which platform this game belongs to"))
             folder_name = self._platform_folder(rom)
@@ -123,6 +201,7 @@ class Downloader:
 
             self.index.set(self.client.server_url, rom.get("id"),
                            entry.relative_to(roms_root).as_posix())
+            self._tidy([entry])
             return DownloadResult(success=True, path=entry)
 
         except DownloadCancelled:
@@ -158,9 +237,12 @@ class Downloader:
                 if progress_callback:
                     progress_callback(done, total)
 
-            extract_zip(zip_path, staging, unpack_progress)
+            extract_zip(zip_path, staging, unpack_progress, skip_macos_junk=self.is_card)
             zip_path.unlink()
             stage("Finishing")
+            # On FAT/exFAT drives macOS adds a ._ file for each file and folder
+            # unpacked; they'd count as extra folders and "discs" below
+            remove_appledouble([staging], system_dir)
             flatten_single_folder(staging)
 
             final = system_dir / arrange_game_folder(staging, name,
@@ -229,15 +311,18 @@ class Downloader:
         <media>/<system>/covers/<name ES-DE uses for the game>.png|.jpg
         """
         try:
-            ensure_folder(self.settings.esde_media_path, tr("ES-DE media folder"))
+            media_root = self._media_root()
+            if media_root is None:
+                return DownloadResult(success=False, error=tr("No ES-DE media folder is set"))
             entry = entry or self.local_entry(rom)
             if entry is None:
                 return DownloadResult(success=False, error=tr("The game isn't downloaded"))
             data = self.client.get_rom_cover(rom)
             if not data:
                 return DownloadResult(success=False, error=tr("No cover art available"))
-            folder = Path(self.settings.esde_media_path) / entry.parent.name / "covers"
+            folder = media_root / entry.parent.name / "covers"
             path = self._save_image(folder, media_stem(entry), data)
+            self._tidy([path])
             return DownloadResult(success=True, path=path)
         except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
@@ -277,10 +362,13 @@ class Downloader:
         warnings: List[str] = []
         labels = dict(MEDIA_TYPES)
 
+        written: List[Path] = []  # tidied up afterwards on a card
         kinds = self.settings.esde_media_types
         if kinds:
             try:
-                media_root = ensure_folder(self.settings.esde_media_path, tr("ES-DE media folder"))
+                media_root = self._media_root()
+                if media_root is None:
+                    kinds = []  # a card without artwork
             except FolderUnavailable as e:
                 warnings.append(tr("Artwork wasn't saved. {error}", error=e))
                 kinds = []
@@ -288,6 +376,7 @@ class Downloader:
 
         for kind in kinds:
             if cancel is not None and cancel.is_set():
+                self._tidy(written)
                 return DownloadResult(success=False, error=tr("Download cancelled"),
                                       cancelled=True, warnings=warnings)
             label = tr(labels[kind])
@@ -300,21 +389,23 @@ class Downloader:
                     data = self.client.get_rom_cover(rom)
                     if not data:
                         continue
-                    self._save_image(folder, stem, data)
+                    written.append(self._save_image(folder, stem, data))
                 elif kind in ("videos", "manuals"):
                     source = sources[kind]
                     ext = Path(source.split("?")[0]).suffix.lower()
                     ext = ext or (".mp4" if kind == "videos" else ".pdf")
                     folder.mkdir(parents=True, exist_ok=True)
                     self.client.download_asset(source, folder / (stem + ext), cancel)
+                    written.append(folder / (stem + ext))
                 else:
                     data = self.client.get_asset(sources[kind])
                     if not data:
                         warnings.append(tr("Couldn't download the {what} from RomM", what=lower_first(label)))
                         continue
-                    self._save_image(folder, stem, data)
+                    written.append(self._save_image(folder, stem, data))
                 saved.append(lower_first(label))
             except DownloadCancelled:
+                self._tidy(written)
                 return DownloadResult(success=False, error=tr("Download cancelled"),
                                       cancelled=True, warnings=warnings)
             except (RomMError, OSError, ValueError) as e:
@@ -322,11 +413,13 @@ class Downloader:
 
         stage("Saving game details")
         try:
-            gamelists = ensure_folder(self.settings.esde_gamelists_path,
-                                      tr("ES-DE gamelists folder"))
-            update_gamelist(gamelists / system / "gamelist.xml", entry.name, game_details(rom))
-            saved.append(tr("game details"))
-            if esde_is_running():
+            gamelists = self._gamelists_root()
+            if gamelists is not None:
+                gamelist = gamelists / system / "gamelist.xml"
+                update_gamelist(gamelist, entry.name, game_details(rom))
+                written.append(gamelist.parent)  # with its backup (gamelist.xml.bak)
+                saved.append(tr("game details"))
+            if gamelists is not None and not self.is_card and esde_is_running():
                 warnings.append(tr("ES-DE is open, so it won't show the new details until you "
                                    "quit and reopen it."))
         except FolderUnavailable as e:
@@ -334,6 +427,7 @@ class Downloader:
         except (OSError, ET.ParseError) as e:
             warnings.append(tr("Couldn't update ES-DE's game list: {error}", error=e))
 
+        self._tidy(written)
         return DownloadResult(success=True, path=entry, warnings=warnings, saved=saved)
 
     # BIOS
@@ -385,7 +479,7 @@ class Downloader:
         others (e.g. Dolphin's user folder for the GameCube IPL).
         """
         try:
-            require_folder(self.settings.bios_folder, tr("BIOS folder"))
+            self.bios_root()
         except FolderUnavailable as e:
             return DownloadResult(success=False, error=str(e))
 
@@ -408,7 +502,10 @@ class Downloader:
                                        name=dest.label, folder=dest.root))
                     continue
                 dest.path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(first.path, dest.path)
+                if self.is_card:
+                    shutil.copyfile(first.path, dest.path)  # no macOS attributes
+                else:
+                    shutil.copy2(first.path, dest.path)
                 copied.append(dest.path)
         except DownloadCancelled:
             return DownloadResult(success=False, error=tr("Download cancelled"), cancelled=True)
@@ -418,6 +515,7 @@ class Downloader:
             return DownloadResult(success=False, error=tr("Couldn't write the BIOS file: {error}", error=e),
                                   warnings=plan.warnings)
 
+        self._tidy([first.path] + copied)
         return DownloadResult(success=True, path=first.path,
                               extra_paths=copied, warnings=warnings)
 

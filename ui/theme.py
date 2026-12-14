@@ -565,6 +565,21 @@ QFrame#NoticeBar[kind="question"] {{
 }}
 QFrame#NoticeBar QLabel {{ background: transparent; }}
 
+/* Download destination: the sidebar picker */
+QFrame#DestinationPicker {{
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 8px;
+}}
+QFrame#DestinationPicker:hover {{ background: {t['hover']}; }}
+QFrame#DestinationPicker QLabel {{ background: transparent; border: none; }}
+QFrame#CardRow {{
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 8px;
+}}
+QFrame#CardRow QLabel {{ background: transparent; }}
+
 /* Game detail panel */
 QFrame#GameDetail {{
     background: {t['drawer']};
